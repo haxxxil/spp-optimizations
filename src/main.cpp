@@ -52,27 +52,39 @@ namespace solution{
 				// if(i%tt!=tid) continue;
 				for (int j = 0; j < m; j++)
 				{
-					__m256 sum = _mm256_setzero_ps(); // Initialize accumulator to zeros
+					// Initialize accumulator to zeros
 					int l;
-
+					__m256 sum = _mm256_setzero_ps();
 					// Process 8 elements at a time
 					for (l = st; l + 7 < ed; l += 8) {
+						
 						__m256 m1_vec = _mm256_loadu_ps(&m1[i * k + l]);
 						__m256 m2t_vec = _mm256_loadu_ps(&m2t[j * k + l]);
 						sum = _mm256_add_ps(sum, _mm256_mul_ps(m1_vec, m2t_vec));
+						
+						// float n1 = 0;
+						
+						// float n1 = temp[0] + temp[1] + temp[2] + temp[3] + temp[4] + temp[5] + temp[6] + temp[7];
+						// result[i * m + j] += dot_product;
+						// for(int y=l; y<l+8; y++)
+						// {
+						// 	result[i*m + j] += m1[i*k + y] * m2t[j*k + y];
+						// }
+						// float n2 = 0;
+						// for(int y=l; y<l+8; y++)
+						// {
+						// 	// result[i*m + j] += m1[i*k + y] * m2t[j*k + y];
+						// }
+						// std::cerr<<std::to_string(n2-n1)<<"\n";
+						// if(n2!s=n1) std::cerr<<std::to_string(n1)<<" "<<std::to_string(n2)<<"\n";
 					}
-
-					// Horizontal sum of the 8 elements in the accumulator
 					float temp[8];
 					_mm256_storeu_ps(temp, sum);
-					float dot_product = temp[0] + temp[1] + temp[2] + temp[3] + temp[4] + temp[5] + temp[6] + temp[7];
-
-					// Handle remaining elements
-					for (; l < ed; l++) {
-						dot_product += m1[i * k + l] * m2t[j * k + l];
+					for(int y=0; y<8; y++)
+					{
+						result[i*m + j] += temp[y];
 					}
-
-					result[i * m + j] += dot_product;
+					
 				}
 			}
 		}
