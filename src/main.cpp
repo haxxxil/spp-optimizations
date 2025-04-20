@@ -23,31 +23,30 @@ namespace solution{
 		#if defined(__AVX5512F__)
 			std::cout<<"AVX512 available\n";
 		#endif
+		const auto m2t = std::make_unique<float[]>(k*m);
+		#pragma omp parallel for
+		for(int i=0; i<m; i++)
+		{
+			for(int j=0; j<k; j++)
+			{
+				m2t[i*k + j] = m2[j*m + i];
+			}
+		}
 		// std::cerr<<"check cerr\n";
 		// Initialize result matrix to zeros
 
 		// Parallelize the matrix multiplication
-		#pragma omp parallel
-		{
-			int tid = omp_get_thread_num();
-			int tt = omp_get_num_threads();
-			int bs = 64;
-			for (int i = 0; i < n; i++) {
-				for (int l = 0; l < k; l++) {
-					float m1_val = m1[i*k + l];
-					// for(int j = 0; j < m; j++) {
-					// 	result[i*m + j] += m1_val * m2[l*m + j];
-					// }
-					for(int j=tid*bs; j<m; j+=bs*tt)
+		#pragma omp parallel for
+		for(int i=0; i<n; i++)
+			{
+				for(int j=0; j<m; j++)
+				{
+					for(int l=0; l<k; l++)
 					{
-						for(int z=j; z<j+bs; z++)
-						{
-							result[i*m + z] += m1_val * m2[l*m + z];
-						}
+						result[i*m + j] += m1[i*k + l] * m2t[j*k + l];
 					}
 				}
 			}
-		}
 		sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
 		sol_fs.close();
 		return sol_path;
