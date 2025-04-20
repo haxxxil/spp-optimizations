@@ -94,8 +94,27 @@ namespace solution{
 		{
 			for(int l=0; l<k; l++)
 			{
-				for(int j=0; j<m; j++)
-				{
+				// Broadcast the m1 value to all elements of a 512-bit vector
+				__m512 m1_val = _mm512_set1_ps(m1[i*k + l]);
+
+				// Process 16 elements at a time
+				int j;
+				for(j = 0; j + 15 < m; j += 16) {
+					// Load 16 consecutive values from m2
+					__m512 m2_vals = _mm512_loadu_ps(&m2[l*m + j]);
+					
+					// Load current result values
+					__m512 result_vals = _mm512_loadu_ps(&result[i*m + j]);
+					
+					// Multiply and add
+					result_vals = _mm512_fmadd_ps(m1_val, m2_vals, result_vals);
+					
+					// Store back the results
+					_mm512_storeu_ps(&result[i*m + j], result_vals);
+				}
+
+				// Handle remaining elements
+				for(; j < m; j++) {
 					result[i*m + j] += m1[i*k + l] * m2[l*m + j];
 				}
 			}
