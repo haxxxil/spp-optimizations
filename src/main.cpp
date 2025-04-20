@@ -36,18 +36,20 @@ namespace solution{
 		// Initialize result matrix to zeros
 
 		// Parallelize the matrix multiplication
-		int bsz = k/16;
+		int nb = 4;
+		int bsz = k/nb;
 		// #pragma omp parallel for
-		#pragma omp parallel
-		for(int z=0; z<16; z++)
+		// #pragma omp parallel
+		for(int z=0; z<nb; z++)
 		{
 			int st = bsz*z;
 			int ed = (z+1)*bsz;
-			int tid = omp_get_thread_num();
-			int tt = omp_get_num_threads();
+			// int tid = omp_get_thread_num();
+			// int tt = omp_get_num_threads();
+			#pragma omp parallel for
 			for (int i = 0; i < n; i++)
 			{
-				if(i%tt!=tid) continue;
+				// if(i%tt!=tid) continue;
 				for (int j = 0; j < m; j++)
 				{
 					__m256 sum = _mm256_setzero_ps(); // Initialize accumulator to zeros
