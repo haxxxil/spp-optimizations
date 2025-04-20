@@ -1,6 +1,6 @@
 #pragma GCC optimize("O3,unroll-loops")
-// #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+#pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -41,7 +41,7 @@ namespace solution{
 		// Initialize result matrix to zeros
 
 		// Parallelize the matrix multiplication
-		int nb = 16;
+		int nb = 1;
 		int bsz = k/nb;
 		// #pragma omp parallel for
 		// #pragma omp parallel
@@ -57,30 +57,65 @@ namespace solution{
 				// if(i%tt!=tid) continue;
 				for (int j = 0; j < m; j++)
 				{
-					// Initialize accumulator to zeros
-					int l;
-					__m512 sum = _mm512_setzero_ps();
-					// Process 16 elements at a time
-					for (l = st; l + 15 < ed; l += 16) {
-						__m512 m1_vec = _mm512_loadu_ps(&m1[i * k + l]);
-						__m512 m2t_vec = _mm512_loadu_ps(&m2t[j * k + l]);
-						sum = _mm512_add_ps(sum, _mm512_mul_ps(m1_vec, m2t_vec));
+					{/*
+						// Initialize accumulator to zeros
+						int l;
+						__m512 sum = _mm512_setzero_ps();
+						// Process 16 elements at a time
+						for (l = st; l + 15 < ed; l += 16)
+						{
+							__m512 m1_vec = _mm512_loadu_ps(&m1[i * k + l]);
+							__m512 m2t_vec = _mm512_loadu_ps(&m2t[j * k + l]);
+							sum = _mm512_add_ps(sum, _mm512_mul_ps(m1_vec, m2t_vec));
+						}
+
+						// Handle remaining elements
+						float remaining_sum = 0.0f;
+						for (; l < ed; l++)
+						{
+							remaining_sum += m1[i * k + l] * m2t[j * k + l];
+						}
+
+						// Sum up the elements in the vector
+						float temp[16];
+						_mm512_storeu_ps(temp, sum);
+						for (int y = 0; y < 16; y++)
+						{
+							result[i * m + j] += temp[y];
+						}
+
+						result[i * m + j] += remaining_sum;
+					*/}
+
+					{
+						// Initialize accumulator to zeros
+						int l;
+						__m256 sum = _mm256_setzero_ps();
+						// Process 8 elements at a time
+						for (l = st; l + 7 < ed; l += 8)
+						{
+							__m256 m1_vec = _mm256_loadu_ps(&m1[i * k + l]);
+							__m256 m2t_vec = _mm256_loadu_ps(&m2t[j * k + l]);
+							sum = _mm256_add_ps(sum, _mm256_mul_ps(m1_vec, m2t_vec));
+						}
+
+						// Handle remaining elements
+						float remaining_sum = 0.0f;
+						for (; l < ed; l++)
+						{
+							remaining_sum += m1[i * k + l] * m2t[j * k + l];
+						}
+
+						// Sum up the elements in the vector
+						float temp[8];
+						_mm256_storeu_ps(temp, sum);
+						for (int y = 0; y < 8; y++)
+						{
+							result[i * m + j] += temp[y];
+						}
+
+						result[i * m + j] += remaining_sum;
 					}
-					
-					// Handle remaining elements
-					float remaining_sum = 0.0f;
-					for (; l < ed; l++) {
-						remaining_sum += m1[i * k + l] * m2t[j * k + l];
-					}
-					
-					// Sum up the elements in the vector
-					float temp[16];
-					_mm512_storeu_ps(temp, sum);
-					for(int y = 0; y < 16; y++) {
-						result[i*m + j] += temp[y];
-					}
-					
-					result[i*m + j] += remaining_sum;
 				}
 			}
 		}

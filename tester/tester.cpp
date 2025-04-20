@@ -36,7 +36,7 @@ int main(int argc, char *argv[]){
 		std::int32_t n = std::atoi(argv[1]), k = std::atoi(argv[2]), m = std::atoi(argv[3]);
 		// Util func
 		std::function<float(void)> generateRandomfloat = [&](){
-			static std::uniform_real_distribution<float> distribution(0.0, 1.0);
+			static std::uniform_real_distribution<float> distribution(0, 100.0);
 			return distribution(rng);
 		};
 		// Create psuedo-bitmap file
@@ -89,35 +89,65 @@ int main(int argc, char *argv[]){
 		const std::size_t file_size = n * m;
 		const auto sol_data = reinterpret_cast<float*>(mmap(nullptr, file_size * sizeof(float), PROT_READ, MAP_PRIVATE, fd_sol, 0));
 		const auto student_data = reinterpret_cast<float*>(mmap(nullptr, file_size * sizeof(float), PROT_READ, MAP_PRIVATE, fd_student, 0));
-		constexpr const float error_threshold = 1e-3;
+		constexpr const float error_threshold = 1e-5f;
 		std::uint32_t remaining = 0;
 		#ifdef __AVX512F__
 			const __m512 threshold_vec = _mm512_set1_ps(error_threshold);
 			for (std::uint32_t i = 0; i + 16 <= file_size; i += 16) {
-				__m512 abs_diff_vec = _mm512_abs_ps(_mm512_sub_ps(_mm512_loadu_ps(sol_data + i), _mm512_loadu_ps(student_data + i)));
-				__mmask16 mask = _mm512_cmp_ps_mask(abs_diff_vec, threshold_vec, _CMP_GT_OQ);
+				__m512 sol_vec = _mm512_loadu_ps(sol_data + i);
+				__m512 student_vec = _mm512_loadu_ps(student_data + i);
+				__m512 abs_diff_vec = _mm512_max_ps(_mm512_sub_ps(sol_vec, student_vec), _mm512_sub_ps(student_vec, sol_vec));
+				__m512 scaled_threshold_vec = _mm512_mul_ps(sol_vec, threshold_vec);
+				__mmask16 mask = _mm512_cmp_ps_mask(abs_diff_vec, scaled_threshold_vec, _CMP_GT_OQ);
 				if(mask){
-					float error = _mm512_mask_reduce_max_ps(mask, abs_diff_vec);
-					__terminate_gracefully("Solution has higher error than required: " + std::to_string(error));
+					__terminate_gracefully("Solution has higher scaled error than required.");
 				}
 			}
 			remaining = file_size % 16;
 		#else
-			const __m256 threshold_vecp = _mm256_set1_ps(error_threshold);
-			const __m256 threshold_vecn = _mm256_set1_ps(-error_threshold);
-			for (std::uint32_t i = 0; i+8 <= file_size; i += 8) {
-				__m256 diff_vec = _mm256_sub_ps(_mm256_loadu_ps(sol_data + i), _mm256_loadu_ps(student_data + i));
-				__m256 maskp = _mm256_cmp_ps(diff_vec, threshold_vecp, _CMP_GT_OQ);
-				__m256 maskn = _mm256_cmp_ps(diff_vec, threshold_vecn, _CMP_LT_OQ);
-				std::int32_t mask = _mm256_movemask_ps(_mm256_or_ps(maskp, maskn));
-				if(mask) __terminate_gracefully("Solution has higher error than required.");
+			const __m256 threshold_vec = _mm256_set1_ps(error_threshold);
+			for (std::uint32_t i = 0; i + 8 <= file_size; i += 8) {
+				__m256 sol_vec = _mm256_loadu_ps(sol_data + i);
+				__m256 student_vec = _mm256_loadu_ps(student_data + i);
+				__m256 abs_diff_vec = _mm256_max_ps(_mm256_sub_ps(sol_vec, student_vec), _mm256_sub_ps(student_vec, sol_vec));
+				__m256 scaled_threshold_vec = _mm256_mul_ps(sol_vec, threshold_vec);
+				__m256 mask = _mm256_cmp_ps(abs_diff_vec, scaled_threshold_vec, _CMP_GT_OQ);
+				std::int32_t mask_result = _mm256_movemask_ps(mask);
+				if(mask_result)
+				{
+					std::cout<<std::setprecision(30);
+					std::cout<<"currently at i="<<i<<"\n";
+					for(int j=0; j<8; j++)
+					{
+						float abs_err = std::abs(sol_data[i+j]-student_data[i+j]);
+						float rel_err = 1;
+						if(sol_data[i+j])
+						{
+							rel_err = abs_err/std::abs(sol_data[i+j]);
+						} 
+						std::cout<<sol_data[i+j]<<" "<<student_data[i+j]<<" "<<abs_err<<" "<<rel_err<<"\n";
+						std::cout<<(rel_err>error_threshold)<<" comp\n";
+					}
+				}
+				if(mask_result) 
+				{
+					__terminate_gracefully("Solution has higher scaled error than required.");
+				}
 			}
 			remaining = file_size % 8;
 		#endif
-		for(std::uint32_t i=file_size-remaining; i < file_size; i++){
-			float diff = std::abs(sol_data[i] - student_data[i]);
-			if(diff > error_threshold) __terminate_gracefully("Solution has higher error than required: " + std::to_string(diff));
+		for (std::uint32_t i = file_size - remaining; i < file_size; ++i) {
+			float sol_val = sol_data[i];
+			float student_val = student_data[i];
+			float abs_diff = std::abs(sol_val - student_val);
+			std::cout<<abs_diff;
+			std::cout<<sol_val;
+			float rel_error = abs_diff / sol_val;
+			if (rel_error > error_threshold) {
+				__terminate_gracefully("Solution has higher relative error than required: " + std::to_string(rel_error));
+			}
 		}
+
 		munmap(sol_data, file_size * sizeof(float)); munmap(student_data, file_size * sizeof(float));
 		close(fd_sol); close(fd_student);
 		std::filesystem::remove(student_sol_path);
