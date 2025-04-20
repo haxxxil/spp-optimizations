@@ -27,12 +27,24 @@ namespace solution{
 		// Initialize result matrix to zeros
 
 		// Parallelize the matrix multiplication
-		#pragma omp parallel for
-		for (int i = 0; i < n; i++) {
-			for (int l = 0; l < k; l++) {
-				float m1_val = m1[i*k + l];
-				for(int j = 0; j < m; j++) {
-					result[i*m + j] += m1_val * m2[l*m + j];
+		#pragma omp parallel
+		{
+			int tid = omp_get_thread_num();
+			int tt = omp_get_num_threads();
+			int bs = 64;
+			for (int i = 0; i < n; i++) {
+				for (int l = 0; l < k; l++) {
+					float m1_val = m1[i*k + l];
+					// for(int j = 0; j < m; j++) {
+					// 	result[i*m + j] += m1_val * m2[l*m + j];
+					// }
+					for(int j=tid*bs; j<m; j+=bs*tt)
+					{
+						for(int z=j; z<j+bs; z++)
+						{
+							result[i*m + z] += m1_val * m2[l*m + z];
+						}
+					}
 				}
 			}
 		}
