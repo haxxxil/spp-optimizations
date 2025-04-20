@@ -1,6 +1,6 @@
 #pragma GCC optimize("O3,unroll-loops")
-// #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+#pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -34,14 +34,21 @@ namespace solution{
 			}
 		}
         
-		#pragma omp parallel for
-		for(int i=0; i<n; i++)
+		#pragma omp parallel
 		{
-			for(int j=0; j<m; j++)
+			int tid = omp_get_thread_num();
+			int tt = omp_get_num_threads();
+			int bs = 32;
+			for(int z=bs*tid; z<n*m; z+=bs*tt)
 			{
-				for(int l=0; l<k; l++)
+				for(int y=z; y<z+bs; y++)
 				{
-					result[i*m + j] += m1[i*k + l] * m2t[j*k + l];
+					int i = y/m;
+					int j = y%m;
+					for(int l=0; l<k; l++)
+					{
+						result[y] += m1[i*k + l] * m2t[j*k + l];
+					}
 				}
 			}
 		}
