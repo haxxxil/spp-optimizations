@@ -23,68 +23,79 @@ namespace solution{
 		#if defined(__AVX5512F__)
 			std::cout<<"AVX512 available\n";
 		#endif
-		const auto m2t = std::make_unique<float[]>(k*m);
-		#pragma omp parallel for
-		for(int i=0; i<m; i++)
-		{
-			for(int j=0; j<k; j++)
-			{
-				m2t[i*k + j] = m2[j*m + i];
-			}
-		}
-		// std::cerr<<"check cerr\n";
-		// Initialize result matrix to zeros
-
-		// Parallelize the matrix multiplication
-		int nb = 4;
-		int bsz = k/nb;
+		// const auto m2t = std::make_unique<float[]>(k*m);
 		// #pragma omp parallel for
-		// #pragma omp parallel
-		for(int z=0; z<nb; z++)
-		{
-			int st = bsz*z;
-			int ed = (z+1)*bsz;
-			// int tid = omp_get_thread_num();
-			// int tt = omp_get_num_threads();
-			#pragma omp parallel for
-			for (int i = 0; i < n; i++)
-			{
-				// if(i%tt!=tid) continue;
-				for (int j = 0; j < m; j++)
-				{
-					// Initialize accumulator to zeros
-					int l;
-					__m256 sum = _mm256_setzero_ps();
-					// Process 8 elements at a time
-					for (l = st; l + 7 < ed; l += 8) {
+		// for(int i=0; i<m; i++)
+		// {
+		// 	for(int j=0; j<k; j++)
+		// 	{
+		// 		m2t[i*k + j] = m2[j*m + i];
+		// 	}
+		// }
+		// // std::cerr<<"check cerr\n";
+		// // Initialize result matrix to zeros
+
+		// // Parallelize the matrix multiplication
+		// int nb = 4;
+		// int bsz = k/nb;
+		// // #pragma omp parallel for
+		// // #pragma omp parallel
+		// for(int z=0; z<nb; z++)
+		// {
+		// 	int st = bsz*z;
+		// 	int ed = (z+1)*bsz;
+		// 	// int tid = omp_get_thread_num();
+		// 	// int tt = omp_get_num_threads();
+		// 	#pragma omp parallel for
+		// 	for (int i = 0; i < n; i++)
+		// 	{
+		// 		// if(i%tt!=tid) continue;
+		// 		for (int j = 0; j < m; j++)
+		// 		{
+		// 			// Initialize accumulator to zeros
+		// 			int l;
+		// 			__m256 sum = _mm256_setzero_ps();
+		// 			// Process 8 elements at a time
+		// 			for (l = st; l + 7 < ed; l += 8) {
 						
-						__m256 m1_vec = _mm256_loadu_ps(&m1[i * k + l]);
-						__m256 m2t_vec = _mm256_loadu_ps(&m2t[j * k + l]);
-						sum = _mm256_add_ps(sum, _mm256_mul_ps(m1_vec, m2t_vec));
+		// 				__m256 m1_vec = _mm256_loadu_ps(&m1[i * k + l]);
+		// 				__m256 m2t_vec = _mm256_loadu_ps(&m2t[j * k + l]);
+		// 				sum = _mm256_add_ps(sum, _mm256_mul_ps(m1_vec, m2t_vec));
 						
-						// float n1 = 0;
+		// 				// float n1 = 0;
 						
-						// float n1 = temp[0] + temp[1] + temp[2] + temp[3] + temp[4] + temp[5] + temp[6] + temp[7];
-						// result[i * m + j] += dot_product;
-						// for(int y=l; y<l+8; y++)
-						// {
-						// 	result[i*m + j] += m1[i*k + y] * m2t[j*k + y];
-						// }
-						// float n2 = 0;
-						// for(int y=l; y<l+8; y++)
-						// {
-						// 	// result[i*m + j] += m1[i*k + y] * m2t[j*k + y];
-						// }
-						// std::cerr<<std::to_string(n2-n1)<<"\n";
-						// if(n2!s=n1) std::cerr<<std::to_string(n1)<<" "<<std::to_string(n2)<<"\n";
-					}
-					float temp[8];
-					_mm256_storeu_ps(temp, sum);
-					for(int y=0; y<8; y++)
-					{
-						result[i*m + j] += temp[y];
-					}
+		// 				// float n1 = temp[0] + temp[1] + temp[2] + temp[3] + temp[4] + temp[5] + temp[6] + temp[7];
+		// 				// result[i * m + j] += dot_product;
+		// 				// for(int y=l; y<l+8; y++)
+		// 				// {
+		// 				// 	result[i*m + j] += m1[i*k + y] * m2t[j*k + y];
+		// 				// }
+		// 				// float n2 = 0;
+		// 				// for(int y=l; y<l+8; y++)
+		// 				// {
+		// 				// 	// result[i*m + j] += m1[i*k + y] * m2t[j*k + y];
+		// 				// }
+		// 				// std::cerr<<std::to_string(n2-n1)<<"\n";
+		// 				// if(n2!s=n1) std::cerr<<std::to_string(n1)<<" "<<std::to_string(n2)<<"\n";
+		// 			}
+		// 			float temp[8];
+		// 			_mm256_storeu_ps(temp, sum);
+		// 			for(int y=0; y<8; y++)
+		// 			{
+		// 				result[i*m + j] += temp[y];
+		// 			}
 					
+		// 		}
+		// 	}
+		// }
+		#pragma omp parallel for
+		for(int i=0; i<n; i++)
+		{
+			for(int l=0; l<k; l++)
+			{
+				for(int j=0; j<m; j++)
+				{
+					result[i*m + j] += m1[i*k + l] * m2[l*m + j];
 				}
 			}
 		}
