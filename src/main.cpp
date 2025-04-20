@@ -21,17 +21,30 @@ namespace solution{
 		m2_fs.read(reinterpret_cast<char*>(m2.get()), sizeof(float) * k * m);
 		m1_fs.close(); m2_fs.close();
 		auto result = std::make_unique<float[]>(n*m);
+		#if defined(__AVX5512F__)
+			std::cout<<"AVX512 available\n";
+		#endif
+		const auto m2t = std::make_unique<float[]>(k*m);
 		#pragma omp parallel for
-        for(int i=0; i<n; i++)
-        {
-            for(int l=0; l<k; l++)
-            {
-                for(int j=0; j<m; j++)
-                {
-                    result[i*m + j] += m1[i*k + l] * m2[l*m + j];
-                }
-            }
-        }
+		for(int i=0; i<m; i++)
+		{
+			for(int j=0; j<k; j++)
+			{
+				m2t[i*k + j] = m2[j*m + i];
+			}
+		}
+        
+		#pragma omp parallel for
+		for(int i=0; i<n; i++)
+		{
+			for(int j=0; j<m; j++)
+			{
+				for(int l=0; l<k; l++)
+				{
+					result[i*m + j] += m1[i*k + l] * m2t[j*k + l];
+				}
+			}
+		}
 		sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
 		sol_fs.close();
 		return sol_path;
