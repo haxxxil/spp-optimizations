@@ -36,17 +36,23 @@ namespace solution{
 		// Initialize result matrix to zeros
 
 		// Parallelize the matrix multiplication
-		#pragma omp parallel for
-		for(int i=0; i<n; i++)
+		int bsz = k/16;
+		for(int i=0; i<16; i++)
+		{
+			int st = bsz*i;
+			int ed = (i+1)*bsz;
+			#pragma omp parallel for
+			for (int i = 0; i < n; i++)
 			{
-				for(int j=0; j<m; j++)
+				for (int j = 0; j < m; j++)
 				{
-					for(int l=0; l<k; l++)
+					for (int l = st; l < ed; l++)
 					{
-						result[i*m + j] += m1[i*k + l] * m2t[j*k + l];
+						result[i * m + j] += m1[i * k + l] * m2t[j * k + l];
 					}
 				}
 			}
+		}
 		sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
 		sol_fs.close();
 		return sol_path;
