@@ -1,5 +1,6 @@
 #pragma GCC optimize("O3,unroll-loops")
-#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+#pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -44,17 +45,17 @@ namespace solution{
 					for (int i = i0; i < iLimit; i++) {
 						for (int l = l0; l < lLimit; l++) {
 							const float m1_il = m1[i * k + l]; // Scalar value from m1
-							const __m512 m1_broadcast = _mm512_set1_ps(m1_il); // Broadcast to all 16 lanes
+							const __m256 m1_broadcast = _mm256_set1_ps(m1_il); // Broadcast to all 16 lanes
 							
 							// Process 16 elements at a time with AVX-512
-							for (int j = j0; j < jLimit; j += 16) {
+							for (int j = j0; j < jLimit; j += 8) {
 								{
 									// Full vector load/store
-									__m512 result_vec = _mm512_loadu_ps(&result[i * m + j]);
-									__m512 m2_vec = _mm512_loadu_ps(&m2[l * m + j]);
+									__m256 result_vec = _mm256_loadu_ps(&result[i * m + j]);
+									__m256 m2_vec = _mm256_loadu_ps(&m2[l * m + j]);
 									// Fused multiply-add: result += m1_il * m2
-									result_vec = _mm512_fmadd_ps(m1_broadcast, m2_vec, result_vec);
-									_mm512_storeu_ps(&result[i * m + j], result_vec);
+									result_vec = _mm256_fmadd_ps(m1_broadcast, m2_vec, result_vec);
+									_mm256_storeu_ps(&result[i * m + j], result_vec);
 								} 
 							}
 						}
