@@ -37,19 +37,40 @@ namespace solution{
 
 		// Parallelize the matrix multiplication
 		int bsz = k/16;
-		for(int i=0; i<16; i++)
+		// #pragma omp parallel for
+		#pragma omp parallel
+		for(int z=0; z<16; z++)
 		{
-			int st = bsz*i;
-			int ed = (i+1)*bsz;
-			#pragma omp parallel for
+			int st = bsz*z;
+			int ed = (z+1)*bsz;
+			int tid = omp_get_thread_num();
+			int tt = omp_get_num_threads();
 			for (int i = 0; i < n; i++)
 			{
+				if(i%tt!=tid) continue;
 				for (int j = 0; j < m; j++)
 				{
-					for (int l = st; l < ed; l++)
-					{
-						result[i * m + j] += m1[i * k + l] * m2t[j * k + l];
+					__m256 sum = _mm256_setzero_ps(); // Initialize accumulator to zeros
+					int l;
+
+					// Process 8 elements at a time
+					for (l = st; l + 7 < ed; l += 8) {
+						__m256 m1_vec = _mm256_loadu_ps(&m1[i * k + l]);
+						__m256 m2t_vec = _mm256_loadu_ps(&m2t[j * k + l]);
+						sum = _mm256_add_ps(sum, _mm256_mul_ps(m1_vec, m2t_vec));
 					}
+
+					// Horizontal sum of the 8 elements in the accumulator
+					float temp[8];
+					_mm256_storeu_ps(temp, sum);
+					float dot_product = temp[0] + temp[1] + temp[2] + temp[3] + temp[4] + temp[5] + temp[6] + temp[7];
+
+					// Handle remaining elements
+					for (; l < ed; l++) {
+						dot_product += m1[i * k + l] * m2t[j * k + l];
+					}
+
+					result[i * m + j] += dot_product;
 				}
 			}
 		}
