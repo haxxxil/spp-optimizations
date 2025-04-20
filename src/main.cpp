@@ -20,8 +20,9 @@ namespace solution{
 		m1_fs.close(); m2_fs.close();
 		auto result = std::make_unique<float[]>(n*m);
 		#if defined(__AVX5512F__)
-			std::cerr<<"AVX512 available\n";
+			std::cout<<"AVX512 available\n";
 		#endif
+		// std::cerr<<"check cerr\n";
 	    for (int i = 0; i < n; i++)
 	        for (int l = 0; l < k; l++) {
 	            // result[i*m + j] = 0;
