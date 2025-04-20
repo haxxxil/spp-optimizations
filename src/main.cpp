@@ -29,8 +29,8 @@ namespace solution{
 
 		// Block sizes for better cache utilization
 		const int BN = 128; // Block size for n dimension
-		const int BK = 32; // Block size for k dimension
-		const int BM = 128; // Block size for m dimension
+		const int BK = 64; // Block size for k dimension
+		const int BM = 256; // Block size for m dimension
 
 		#pragma omp parallel for collapse(2)
 		for (int i0 = 0; i0 < n; i0 += BN) {
