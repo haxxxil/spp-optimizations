@@ -25,7 +25,11 @@ namespace solution{
 		auto result = std::make_unique<float[]>(n*m);
 		
 		// Initialize result matrix to zeros
-		memset(result.get(), 0, sizeof(float) * n * m);
+		#pragma omp parallel for shchedule(static, 32)
+		for(int i=0; i<n*m; i++)
+		{
+			result[i] = 0.0f;
+		}
 
 		// Transpose m2 for better memory access patterns with vectorization
 		const auto m2t = std::make_unique<float[]>(k*m);
