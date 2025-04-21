@@ -1,6 +1,6 @@
 #pragma GCC optimize("O3,unroll-loops")
 #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -28,29 +28,27 @@ namespace solution{
 			std::cout<<"AVX512 available\n";
 		#endif
 		auto start = std::chrono::high_resolution_clock::now();
-		const auto m2t = std::make_unique<float[]>(k*m);
+		// const auto m2t = std::make_unique<float[]>(k*m);
 		
 		// Vectorized transpose
 		#pragma omp parallel for collapse(2)
 		for(int i=0; i<m; i++)
 		{
-			for(int j=0; j<k; j++)
+			for(int j=i+1; j<k; j++)
 			{
-				m2t[i*k + j] = m2[j*m + i];
+				std::swap(m2[i*m + j], m2[j*m + i]);
 			}
 		}
-		auto stop = std::chrono::high_resolution_clock::now();
-		auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
-		std::cout<<"Transpose time: "<<duration.count()<<" ms\n";
+		
         
 		// Initialize result matrix to zeros
 		// memset(result.get(), 0, sizeof(float) * n * m);
 		
 		// Define block sizes for better cache utilization
 		// Adjust block sizes to be multiples of SIMD width (8 for AVX2 with floats)
-		const int block_size_i = 64; // Block size for dimension n
-		const int block_size_j = 64;  // Block size for dimension m
-		const int block_size_l = 128;  // Block size for dimension k
+		const int block_size_i = 32; // Block size for dimension n
+		const int block_size_j = 32;  // Block size for dimension m
+		const int block_size_l = 32;  // Block size for dimension k
 		
 		// AVX registers can process 8 floats at once
 		const int simd_width = 8;
@@ -74,7 +72,7 @@ namespace solution{
 							for(; l + simd_width <= l_end; l += simd_width) {
 								// Load 8 elements from m1 and m2t
 								__m256 m1_vec = _mm256_loadu_ps(&m1[i*k + l]);
-								__m256 m2t_vec = _mm256_loadu_ps(&m2t[j*k + l]);
+								__m256 m2t_vec = _mm256_loadu_ps(&m2[j*k + l]);
 								
 								// Multiply and add to sum
 								__m256 mul_vec = _mm256_mul_ps(m1_vec, m2t_vec);
@@ -98,6 +96,9 @@ namespace solution{
 				}
 			}
 		}
+		auto stop = std::chrono::high_resolution_clock::now();
+		auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
+		std::cout<<"Total time: "<<duration.count()<<" ms\n";
 		
 		sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
 		sol_fs.close();
