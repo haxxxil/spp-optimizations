@@ -48,13 +48,11 @@ namespace solution{
 		
 		#pragma omp parallel for collapse(2)
 		for(int i_block = 0; i_block < n; i_block += block_size_i) {
-			const int i_end = std::min(i_block + block_size_i, n);
-			
 			for(int j_block = 0; j_block < m; j_block += block_size_j) {
-				const int j_end = std::min(j_block + block_size_j, m);
-				
 				for(int l_block = 0; l_block < k; l_block += block_size_l) {
 					const int l_end = std::min(l_block + block_size_l, k);
+                    const int j_end = std::min(j_block + block_size_j, m);
+			        const int i_end = std::min(i_block + block_size_i, n);
 					
 					// Process the current block
 					for(int i = i_block; i < i_end; i++) {

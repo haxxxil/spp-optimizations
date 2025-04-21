@@ -23,14 +23,14 @@ namespace solution{
 		auto result = std::make_unique<float[]>(n*m);
 		
 		// Initialize result matrix to zeros
-		for (int i = 0; i < n * m; i++) {
-			result[i] = 0.0f;
-		}
+		// for (int i = 0; i < n * m; i++) {
+		// 	result[i] = 0.0f;
+		// }
 
 		// Block sizes for better cache utilization
-		const int BN = 128; // Block size for n dimension
-		const int BK = 64; // Block size for k dimension
-		const int BM = 256; // Block size for m dimension
+		const int BN = 32; // Block size for n dimension
+		const int BK = 128; // Block size for k dimension
+		const int BM = m; // Block size for m dimension
 
 		#pragma omp parallel for collapse(2)
 		for (int i0 = 0; i0 < n; i0 += BN) {

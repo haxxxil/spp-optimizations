@@ -7,9 +7,12 @@
 #include <fstream>
 #include <memory>
 #include <cstdint>
+#include <cstring> // For memset
 #include <filesystem>
 #include <string>
 #include <omp.h>
+#include <chrono>
+#include <algorithm>
 
 namespace solution{
 	std::string compute(const std::string &m1_path, const std::string &m2_path, int n, int k, int m){
@@ -21,42 +24,81 @@ namespace solution{
 		m2_fs.read(reinterpret_cast<char*>(m2.get()), sizeof(float) * k * m);
 		m1_fs.close(); m2_fs.close();
 		auto result = std::make_unique<float[]>(n*m);
+		#if defined(__AVX5512F__)
+			std::cout<<"AVX512 available\n";
+		#endif
+		auto start = std::chrono::high_resolution_clock::now();
+		const auto m2t = std::make_unique<float[]>(k*m);
 		
-		// Initialize result matrix to zeros
-		// for (int i = 0; i < n * m; i++) {
-		// 	result[i] = 0.0f;
-		// }
-
-		// Block sizes for better cache utilization
-		const int BN = 32; // Block size for n dimension
-		const int BK = 128; // Block size for k dimension
-		const int BM = m; // Block size for m dimension
-
+		// Vectorized transpose
 		#pragma omp parallel for collapse(2)
-		for (int i0 = 0; i0 < n; i0 += BN) {
-			for (int j0 = 0; j0 < m; j0 += BM) {
-				for (int l0 = 0; l0 < k; l0 += BK) {
-					// Compute boundary limits for each block
-					const int iLimit = std::min(i0 + BN, n);
-					const int jLimit = std::min(j0 + BM, m);
-					const int lLimit = std::min(l0 + BK, k);
-					// const int iLimit = i0+BN;
-					// const int jLimit = j0 + BM;
-					// const int lLimit = l0 + BK;
+		for(int i=0; i<m; i++)
+		{
+			for(int j=0; j<k; j++)
+			{
+				m2t[i*k + j] = m2[j*m + i];
+			}
+		}
+		auto stop = std::chrono::high_resolution_clock::now();
+		auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
+		std::cout<<"Transpose time: "<<duration.count()<<" ms\n";
+        
+		// Initialize result matrix to zeros
+		// memset(result.get(), 0, sizeof(float) * n * m);
+		
+		// Define block sizes for better cache utilization
+		// Adjust block sizes to be multiples of SIMD width (8 for AVX2 with floats)
+		const int block_size_i = 64; // Block size for dimension n
+		const int block_size_j = 64;  // Block size for dimension m
+		const int block_size_l = 128;  // Block size for dimension k
+		
+		// AVX registers can process 8 floats at once
+		const int simd_width = 8;
+		
+		#pragma omp parallel for collapse(2)
+		for(int i_block = 0; i_block < n; i_block += block_size_i) {
+			for(int j_block = 0; j_block < m; j_block += block_size_j) {
+				for(int l_block = 0; l_block < k; l_block += block_size_l) {
+					const int l_end = std::min(l_block + block_size_l, k);
+					const int j_end = std::min(j_block + block_size_j, m);
+					const int i_end = std::min(i_block + block_size_i, n);
 					
-					// Process block
-					for (int i = i0; i < iLimit; i++) {
-						for (int l = l0; l < lLimit; l++) {
-							const float m1_il = m1[i * k + l]; // Cache this value
-							for (int j = j0; j < jLimit; j++) {
-								result[i * m + j] += m1_il * m2[l * m + j];
+					// Process the current block
+					for(int i = i_block; i < i_end; i++) {
+						for(int j = j_block; j < j_end; j++) {
+							// Vectorized inner loop
+							__m256 sum_vec = _mm256_setzero_ps(); // Initialize sum vector to zeros
+							
+							// Process 8 elements at a time with SIMD
+							int l = l_block;
+							for(; l + simd_width <= l_end; l += simd_width) {
+								// Load 8 elements from m1 and m2t
+								__m256 m1_vec = _mm256_loadu_ps(&m1[i*k + l]);
+								__m256 m2t_vec = _mm256_loadu_ps(&m2t[j*k + l]);
+								
+								// Multiply and add to sum
+								__m256 mul_vec = _mm256_mul_ps(m1_vec, m2t_vec);
+								sum_vec = _mm256_add_ps(sum_vec, mul_vec);
 							}
+							
+							// Horizontal sum of vector elements
+							float sum_array[8];
+							_mm256_storeu_ps(sum_array, sum_vec);
+							float scalar_sum = sum_array[0] + sum_array[1] + sum_array[2] + sum_array[3] + 
+												sum_array[4] + sum_array[5] + sum_array[6] + sum_array[7];
+							
+							// Handle remaining elements
+							// for(; l < l_end; l++) {
+							// 	scalar_sum += m1[i*k + l] * m2t[j*k + l];
+							// }
+							
+							result[i*m + j] += scalar_sum;
 						}
 					}
 				}
 			}
 		}
-
+		
 		sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
 		sol_fs.close();
 		return sol_path;
