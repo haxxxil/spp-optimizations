@@ -1,0 +1,77 @@
+#pragma GCC optimize("O3,unroll-loops")
+#pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+
+#include <immintrin.h>
+#include <iostream>
+#include <fstream>
+#include <memory>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <omp.h>
+
+namespace solution{
+	std::string compute(const std::string &m1_path, const std::string &m2_path, int n, int k, int m){
+		std::string sol_path = std::filesystem::temp_directory_path() / "student_sol.dat";
+		std::ofstream sol_fs(sol_path, std::ios::binary);
+		std::ifstream m1_fs(m1_path, std::ios::binary), m2_fs(m2_path, std::ios::binary);
+		const auto m1 = std::make_unique<float[]>(n*k), m2 = std::make_unique<float[]>(k*m);
+		m1_fs.read(reinterpret_cast<char*>(m1.get()), sizeof(float) * n * k);
+		m2_fs.read(reinterpret_cast<char*>(m2.get()), sizeof(float) * k * m);
+		m1_fs.close(); m2_fs.close();
+		auto result = std::make_unique<float[]>(n*m);
+		#if defined(__AVX5512F__)
+			std::cout<<"AVX512 available\n";
+		#endif
+		auto start = std::chrono::high_resolution_clock::now();
+		const auto m2t = std::make_unique<float[]>(k*m);
+		#pragma omp parallel for collapse(2)
+		for(int i=0; i<m; i++)
+		{
+			for(int j=0; j<k; j++)
+			{
+				m2t[i*k + j] = m2[j*m + i];
+			}
+		}
+		auto stop = std::chrono::high_resolution_clock::now();
+		auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
+		std::cout<<"Transpose time: "<<duration.count()<<" ms\n";
+        
+		// Initialize result matrix to zeros
+		// std::fill(result.get(), result.get() + n*m, 0.0f);
+		
+		// Define block sizes for better cache utilization
+		const int block_size_i = 128; // Block size for dimension n
+		const int block_size_j = 64; // Block size for dimension m
+		const int block_size_l = 128; // Block size for dimension k
+		
+		#pragma omp parallel for collapse(2)
+		for(int i_block = 0; i_block < n; i_block += block_size_i) {
+			const int i_end = std::min(i_block + block_size_i, n);
+			
+			for(int j_block = 0; j_block < m; j_block += block_size_j) {
+				const int j_end = std::min(j_block + block_size_j, m);
+				
+				for(int l_block = 0; l_block < k; l_block += block_size_l) {
+					const int l_end = std::min(l_block + block_size_l, k);
+					
+					// Process the current block
+					for(int i = i_block; i < i_end; i++) {
+						for(int j = j_block; j < j_end; j++) {
+							float sum = 0.0f;
+							for(int l = l_block; l < l_end; l++) {
+								sum += m1[i*k + l] * m2t[j*k + l];
+							}
+							result[i*m + j] += sum;
+						}
+					}
+				}
+			}
+		}
+		
+		sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
+		sol_fs.close();
+		return sol_path;
+	}
+};
