@@ -1,6 +1,6 @@
 #pragma GCC optimize("O3,unroll-loops")
 #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -44,16 +44,7 @@ namespace solution{
 		m1_fs.close(); m2_fs.close();
 		auto start = std::chrono::high_resolution_clock::now();
 		// const auto m2t = std::make_unique<float[]>(k*m);
-		
-		// Vectorized transpose
-		#pragma omp parallel for collapse(2)
-		for(int i=0; i<m; i++)
-		{
-			for(int j=i+1; j<k; j++)
-			{
-				std::swap(m2.get()[i*m + j], m2.get()[j*m + i]);
-			}
-		}
+
 		#pragma omp parallel for schedule(static, 32)
 		for(int i=0; i<n*m; i++)
 		{
@@ -66,62 +57,36 @@ namespace solution{
 		
 		// Define block sizes for better cache utilization
 		// Adjust block sizes to be multiples of SIMD width (8 for AVX2 with floats)
-		const int block_size_i = 32; // Block size for dimension n
-		const int block_size_j = 32;  // Block size for dimension m
-		const int block_size_l = 32;  // Block size for dimension k
-		
-		// AVX registers can process 8 floats at once
-		const int simd_width = 16;
-		
+		// Block sizes for better cache utilization
+		const int BN = 32; // Block size for n dimension
+		const int BK = 128; // Block size for k dimension
+		const int BM = m; // Block size for m dimension
+
 		#pragma omp parallel for collapse(2)
-		for(int i_block = 0; i_block < n; i_block += block_size_i) {
-			for(int j_block = 0; j_block < m; j_block += block_size_j) {
-				for(int l_block = 0; l_block < k; l_block += block_size_l) {
-					const int l_end = std::min(l_block + block_size_l, k);
-					const int j_end = std::min(j_block + block_size_j, m);
-					const int i_end = std::min(i_block + block_size_i, n);
+		for (int i0 = 0; i0 < n; i0 += BN) {
+			for (int j0 = 0; j0 < m; j0 += BM) {
+				for (int l0 = 0; l0 < k; l0 += BK) {
+					// Compute boundary limits for each block
+					const int iLimit = std::min(i0 + BN, n);
+					const int jLimit = std::min(j0 + BM, m);
+					const int lLimit = std::min(l0 + BK, k);
+					// const int iLimit = i0+BN;
+					// const int jLimit = j0 + BM;
+					// const int lLimit = l0 + BK;
 					
-					// Process the current block
-					for(int i = i_block; i < i_end; i++) {
-						for(int j = j_block; j < j_end; j++) {
-							// Vectorized inner loop
-							__m512 sum_vec = _mm512_setzero_ps(); // Initialize sum vector to zeros
-							
-							// Process 8 elements at a time with SIMD
-							int l = l_block;
-							for(; l + simd_width <= l_end; l += simd_width) {
-								// Load 8 elements from m1 and m2t
-								__m512 m1_vec = _mm512_loadu_ps(&m1.get()[i*k + l]);
-								__m512 m2t_vec = _mm512_loadu_ps(&m2.get()[j*k + l]);
-								
-								// Multiply and add to sum
-								__m512 mul_vec = _mm512_mul_ps(m1_vec, m2t_vec);
-								sum_vec = _mm512_add_ps(sum_vec, mul_vec);
+					// Process block
+					for (int i = i0; i < iLimit; i++) {
+						for (int l = l0; l < lLimit; l++) {
+							const float m1_il = m1.get()[i * k + l]; // Cache this value
+							for (int j = j0; j < jLimit; j++) {
+								result.get()[i * m + j] += m1_il * m2.get()[l * m + j];
 							}
-							
-							// Horizontal sum of vector elements
-							float sum_array[16];
-							_mm512_storeu_ps(sum_array, sum_vec);
-							float scalar_sum = sum_array[0] + sum_array[1] + sum_array[2] + sum_array[3] + 
-												sum_array[4] + sum_array[5] + sum_array[6] + sum_array[7] +
-												sum_array[8] + sum_array[9] + sum_array[10] + sum_array[11] +
-												sum_array[12] + sum_array[12] + sum_array[14] + sum_array[15];
-							
-							// Handle remaining elements
-							// for(; l < l_end; l++) {
-							// 	scalar_sum += m1[i*k + l] * m2t[j*k + l];
-							// }
-							
-							result.get()[i*m + j] += scalar_sum;
 						}
 					}
 				}
 			}
 		}
-		auto stop = std::chrono::high_resolution_clock::now();
-		auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
-		std::cout<<"Total time: "<<duration.count()<<" ms\n";
-		
+
 		sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
 		sol_fs.close();
 
