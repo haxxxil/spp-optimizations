@@ -1,6 +1,6 @@
 #pragma GCC optimize("O3,unroll-loops")
 #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -51,7 +51,7 @@ namespace solution{
 		const int block_size_l = 32;  // Block size for dimension k
 		
 		// AVX registers can process 8 floats at once
-		const int simd_width = 8;
+		const int simd_width = 16;
 		
 		#pragma omp parallel for collapse(2)
 		for(int i_block = 0; i_block < n; i_block += block_size_i) {
@@ -65,25 +65,27 @@ namespace solution{
 					for(int i = i_block; i < i_end; i++) {
 						for(int j = j_block; j < j_end; j++) {
 							// Vectorized inner loop
-							__m256 sum_vec = _mm256_setzero_ps(); // Initialize sum vector to zeros
+							__m512 sum_vec = _mm512_setzero_ps(); // Initialize sum vector to zeros
 							
 							// Process 8 elements at a time with SIMD
 							int l = l_block;
 							for(; l + simd_width <= l_end; l += simd_width) {
 								// Load 8 elements from m1 and m2t
-								__m256 m1_vec = _mm256_loadu_ps(&m1[i*k + l]);
-								__m256 m2t_vec = _mm256_loadu_ps(&m2[j*k + l]);
+								__m512 m1_vec = _mm512_loadu_ps(&m1[i*k + l]);
+								__m512 m2t_vec = _mm512_loadu_ps(&m2[j*k + l]);
 								
 								// Multiply and add to sum
-								__m256 mul_vec = _mm256_mul_ps(m1_vec, m2t_vec);
-								sum_vec = _mm256_add_ps(sum_vec, mul_vec);
+								__m512 mul_vec = _mm512_mul_ps(m1_vec, m2t_vec);
+								sum_vec = _mm512_add_ps(sum_vec, mul_vec);
 							}
 							
 							// Horizontal sum of vector elements
-							float sum_array[8];
-							_mm256_storeu_ps(sum_array, sum_vec);
+							float sum_array[16];
+							_mm512_storeu_ps(sum_array, sum_vec);
 							float scalar_sum = sum_array[0] + sum_array[1] + sum_array[2] + sum_array[3] + 
-												sum_array[4] + sum_array[5] + sum_array[6] + sum_array[7];
+												sum_array[4] + sum_array[5] + sum_array[6] + sum_array[7] +
+												sum_array[8] + sum_array[9] + sum_array[10] + sum_array[11] +
+												sum_array[12] + sum_array[12] + sum_array[14] + sum_array[15];
 							
 							// Handle remaining elements
 							// for(; l < l_end; l++) {
