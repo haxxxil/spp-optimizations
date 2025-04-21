@@ -28,7 +28,7 @@ namespace solution{
 		// }
 
 		// Block sizes for better cache utilization
-		const int BN = 64; // Block size for n dimension
+		const int BN = 128; // Block size for n dimension
 		const int BK = 64; // Block size for k dimension
 		const int BM = m; // Block size for m dimension
 
