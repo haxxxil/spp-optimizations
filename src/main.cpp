@@ -1,5 +1,5 @@
 #pragma GCC optimize("O3,unroll-loops")
-#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl") // Target relevant AVX-512 instruction sets for float
+#pragma GCC target("avx2,avx512f,avx512cd,avx512bw,avx512dq,avx512vl,popcnt,lzcnt,bmi,bmi2") // Target relevant AVX-512 instruction sets for float
 
 #include <immintrin.h>
 #include <iostream>
@@ -10,6 +10,12 @@
 #include <algorithm> // For std::min
 #include <omp.h> // For OpenMP
 #include <stdexcept> // For std::runtime_error
+#include <fstream>
+#include <memory>
+
+// #pragma GCC optimize("O3,unroll-loops")
+// #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 namespace solution{
 	std::string compute(const std::string &m1_path, const std::string &m2_path, int n, int k, int m){
