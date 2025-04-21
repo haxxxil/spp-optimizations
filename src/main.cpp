@@ -1,21 +1,18 @@
 #pragma GCC optimize("O3,unroll-loops")
-#pragma GCC target("avx2,avx512f,avx512cd,avx512bw,avx512dq,avx512vl,popcnt,lzcnt,bmi,bmi2") // Target relevant AVX-512 instruction sets for float
+#pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
+#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
-#include <cstdint>
-#include <filesystem>
-#include <string>
-#include <vector>
-#include <algorithm> // For std::min
-#include <omp.h> // For OpenMP
-#include <stdexcept> // For std::runtime_error
 #include <fstream>
 #include <memory>
-
-// #pragma GCC optimize("O3,unroll-loops")
-// #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+#include <cstdint>
+#include <cstring> // For memset
+#include <filesystem>
+#include <string>
+#include <omp.h>
+#include <chrono>
+#include <algorithm>
 
 namespace solution{
 	std::string compute(const std::string &m1_path, const std::string &m2_path, int n, int k, int m){
@@ -45,99 +42,86 @@ namespace solution{
 		m1_fs.read(reinterpret_cast<char*>(m1.get()), sizeof(float) * n * k);
 		m2_fs.read(reinterpret_cast<char*>(m2.get()), sizeof(float) * k * m);
 		m1_fs.close(); m2_fs.close();
-
-		// Initialize result matrix to zero (important for accumulation)
-		// Can be partially vectorized, but a simple loop is clear here.
-		for(int i = 0; i < n * m; ++i) result.get()[i] = 0.0f;
-
-		// Define blocking sizes
-		const int Mr = 6; // Register block size for rows of A and C
-		const int Nr = 16; // Register block size for columns of B and C (AVX-512 float vector width)
-
-		// Cache block sizes (example values, requires extensive tuning for target CPU)
-		// These should be chosen to fit blocks of A and B into L2/L3 cache
-		// and should be multiples of Mr and Nr respectively for full efficiency
-		const int Mc = 96; // Example: Must be a multiple of Mr
-		const int Nc = 256; // Example: Must be a multiple of Nr
-		const int Kc = 128; // Example: Can be tuned
-
-
-		// Optimized GEMM with multi-level blocking, multi-threading, and AVX-512
-		// Parallelize the outer loops (cache blocks of C) using OpenMP
-		#pragma omp parallel for collapse(2) schedule(static)
-		for (int i_c = 0; i_c < n; i_c += Mc) { // Iterate through cache blocks of rows of A and C
-			for (int j_c = 0; j_c < m; j_c += Nc) { // Iterate through cache blocks of columns of B and C
-
-				// Iterate over the inner dimension in cache blocks
-				for (int l_c = 0; l_c < k; l_c += Kc) {
-
-					// Register blocking loops within the current cache block
-					// These loops iterate over the smaller blocks that fit into registers
-					for (int i = i_c; i < std::min(i_c + Mc, n); i += Mr) {
-						for (int j = j_c; j < std::min(j_c + Nc, m); j += Nr) {
-
-							// Accumulate Mr x Nr block of C in registers
-							__m512 c_acc[Mr];
-
-							// Determine number of columns to process in this j-block for masking
-                            int current_Nr = std::min(j + Nr, std::min(j_c + Nc, m)) - j;
-                            __mmask16 mask_j = (current_Nr == Nr) ? (__mmask16)-1 : (1 << current_Nr) - 1;
-
-							// Load initial values of C block from memory into registers (with masking for j remainder)
-							for(int row = 0; row < Mr; ++row) {
-								if (i + row < std::min(i_c + Mc, n)) { // Check if the current row is within the bounds of the cache block and matrix
-									// Use masked load to load existing values of C, handling the j-dimension remainder
-									c_acc[row] = _mm512_maskz_loadu_ps(mask_j, &result.get()[(i+row)*m + j]);
-								} else {
-									// If the row is out of bounds, initialize the corresponding accumulator register to zero
-                                     c_acc[row] = _mm512_setzero_ps();
-                                }
-                            }
-
-
-							// Inner loop over the Kc dimension (k-dimension within the cache block)
-							for (int l = l_c; l < std::min(l_c + Kc, k); ++l) {
-								// Load and broadcast elements from A (Mr elements)
-								__m512 a_scalar[Mr];
-								for(int row = 0; row < Mr; ++row) {
-									if (i + row < std::min(i_c + Mc, n)) { // Check if the current row is within bounds
-										// Broadcast the scalar element A[i+row, l] to a vector
-										// Using _mm512_set1_ps to broadcast the scalar value to all elements
-										a_scalar[row] = _mm512_set1_ps(m1.get()[(i+row)*k + l]);
-									} else {
-										// If the row is out of bounds, broadcast zero
-										a_scalar[row] = _mm512_setzero_ps();
-									}
-								}
-
-								// Load Nr elements from B (with masking for j remainder)
-								// Use masked unaligned load for flexibility at block edges
-								__m512 b_vec = _mm512_maskz_loadu_ps(mask_j, &m2.get()[l*m + j]);
-
-								// Perform Mr Fused Multiply-Accumulate operations (FMAs)
-								for(int row = 0; row < Mr; ++row) {
-                                     if (i + row < std::min(i_c + Mc, n)) { // Only perform FMAs for rows within bounds
-										// Perform: c_acc[row] = c_acc[row] + a_scalar[row] * b_vec
-										// The mask_j applied to b_vec ensures that only the relevant elements
-										// of c_acc[row] are updated when multiplying by b_vec.
-                                        c_acc[row] = _mm512_fmadd_ps(a_scalar[row], b_vec, c_acc[row]);
-                                    }
-								}
+		auto start = std::chrono::high_resolution_clock::now();
+		// const auto m2t = std::make_unique<float[]>(k*m);
+		
+		// Vectorized transpose
+		#pragma omp parallel for collapse(2)
+		for(int i=0; i<m; i++)
+		{
+			for(int j=i+1; j<k; j++)
+			{
+				std::swap(m2.get()[i*m + j], m2.get()[j*m + i]);
+			}
+		}
+		#pragma omp parallel for schedule(static, 32)
+		for(int i=0; i<n*m; i++)
+		{
+			result.get()[i] = 0.0f;
+		}
+		
+        
+		// Initialize result matrix to zeros
+		// memset(result.get(), 0, sizeof(float) * n * m);
+		
+		// Define block sizes for better cache utilization
+		// Adjust block sizes to be multiples of SIMD width (8 for AVX2 with floats)
+		const int block_size_i = 32; // Block size for dimension n
+		const int block_size_j = 32;  // Block size for dimension m
+		const int block_size_l = 32;  // Block size for dimension k
+		
+		// AVX registers can process 8 floats at once
+		const int simd_width = 16;
+		
+		#pragma omp parallel for collapse(2)
+		for(int i_block = 0; i_block < n; i_block += block_size_i) {
+			for(int j_block = 0; j_block < m; j_block += block_size_j) {
+				for(int l_block = 0; l_block < k; l_block += block_size_l) {
+					const int l_end = std::min(l_block + block_size_l, k);
+					const int j_end = std::min(j_block + block_size_j, m);
+					const int i_end = std::min(i_block + block_size_i, n);
+					
+					// Process the current block
+					for(int i = i_block; i < i_end; i++) {
+						for(int j = j_block; j < j_end; j++) {
+							// Vectorized inner loop
+							__m512 sum_vec = _mm512_setzero_ps(); // Initialize sum vector to zeros
+							
+							// Process 8 elements at a time with SIMD
+							int l = l_block;
+							for(; l + simd_width <= l_end; l += simd_width) {
+								// Load 8 elements from m1 and m2t
+								__m512 m1_vec = _mm512_loadu_ps(&m1.get()[i*k + l]);
+								__m512 m2t_vec = _mm512_loadu_ps(&m2.get()[j*k + l]);
+								
+								// Multiply and add to sum
+								__m512 mul_vec = _mm512_mul_ps(m1_vec, m2t_vec);
+								sum_vec = _mm512_add_ps(sum_vec, mul_vec);
 							}
-
-							// Store the accumulated results for the Mr x Nr block of C back to memory
-							for(int row = 0; row < Mr; ++row) {
-                                if (i + row < std::min(i_c + Mc, n)) { // Only store for rows within bounds
-                                     // Use masked unaligned store to write the updated C block, handling the j-dimension remainder
-                                     _mm512_mask_storeu_ps(&result.get()[(i+row)*m + j], mask_j, c_acc[row]);
-                                }
-							}
+							
+							// Horizontal sum of vector elements
+							float sum_array[16];
+							_mm512_storeu_ps(sum_array, sum_vec);
+							float scalar_sum = sum_array[0] + sum_array[1] + sum_array[2] + sum_array[3] + 
+												sum_array[4] + sum_array[5] + sum_array[6] + sum_array[7] +
+												sum_array[8] + sum_array[9] + sum_array[10] + sum_array[11] +
+												sum_array[12] + sum_array[12] + sum_array[14] + sum_array[15];
+							
+							// Handle remaining elements
+							// for(; l < l_end; l++) {
+							// 	scalar_sum += m1[i*k + l] * m2t[j*k + l];
+							// }
+							
+							result.get()[i*m + j] += scalar_sum;
 						}
 					}
 				}
 			}
 		}
-
+		auto stop = std::chrono::high_resolution_clock::now();
+		auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
+		std::cout<<"Total time: "<<duration.count()<<" ms\n";
+		
 		sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
 		sol_fs.close();
 
