@@ -25,7 +25,7 @@ namespace solution{
 		auto result = std::make_unique<float[]>(n*m);
 		
 		// Initialize result matrix to zeros
-		#pragma omp parallel for shchedule(static, 32)
+		#pragma omp parallel for schedule(static, 32)
 		for(int i=0; i<n*m; i++)
 		{
 			result[i] = 0.0f;
