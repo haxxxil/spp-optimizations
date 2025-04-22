@@ -1,6 +1,6 @@
 #pragma GCC optimize("O3,unroll-loops")
 #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -29,7 +29,7 @@ namespace solution{
 
 		// Block sizes for better cache utilization
 		const int BN = 32; // Block size for n dimension
-		const int BK = 64; // Block size for k dimension
+		const int BK = 128; // Block size for k dimension
 		const int BM = m; // Block size for m dimension
 
 		#pragma omp parallel for collapse(2)
