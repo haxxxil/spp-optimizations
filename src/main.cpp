@@ -224,11 +224,11 @@ namespace solution {
             __m512 a10 = _mm512_set1_ps(A[10*KC + k]);
             __m512 a11 = _mm512_set1_ps(A[11*KC + k]);
             
-            // Load values from B
-            __m512 b0 = _mm512_loadu_ps(B + k*KC);
-            __m512 b1 = _mm512_loadu_ps(B + k*KC + 16);
-            __m512 b2 = _mm512_loadu_ps(B + k*KC + 32);
-            __m512 b3 = _mm512_loadu_ps(B + k*KC + 48);
+            // Load values from B - fixed indexing here
+            __m512 b0 = _mm512_loadu_ps(B + k);
+            __m512 b1 = _mm512_loadu_ps(B + k + 16*KC);
+            __m512 b2 = _mm512_loadu_ps(B + k + 32*KC);
+            __m512 b3 = _mm512_loadu_ps(B + k + 48*KC);
             
             // Multiply and accumulate
             c00 = _mm512_fmadd_ps(a0, b0, c00);
