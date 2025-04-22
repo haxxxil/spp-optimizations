@@ -1,6 +1,6 @@
 #pragma GCC optimize("O3,unroll-loops")
-#pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-// #pragma GCC target("avx2,avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
+#pragma GCC target("avx2,avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -55,19 +55,27 @@ namespace solution{
 		{
 			int tid = omp_get_thread_num();
 			int tt = omp_get_num_threads();
-			int js = 64;
+			int js = 256;
 			for(int jb = 0; jb<m; jb+=js)
 			{
 				int je = jb + js;
 				for(int i=0; i<n; i++)
 				{
+					if(i%tt!=tid) continue;
 					for(int l=0; l<k; l++)
 					{
-						if(i%tt!=tid) continue;
 						float mli = m1p[i*k + l];
-						for(int j=jb; j<je; j++)
-						{
-							rp[i*m + j] += mli * m2p[l*m +j];
+						__m512 mli_vec = _mm512_set1_ps(mli);
+						int j = jb;
+						for (; j <= je - 16; j += 16) {
+							__m512 m2_vec = _mm512_loadu_ps(&m2p[l*m + j]);
+							__m512 res_vec = _mm512_loadu_ps(&rp[i*m + j]);
+							res_vec = _mm512_add_ps(res_vec, _mm512_mul_ps(mli_vec, m2_vec));
+							_mm512_storeu_ps(&rp[i*m + j], res_vec);
+						}
+						// Handle remaining elements
+						for (; j < je; j++) {
+							rp[i*m + j] += mli * m2p[l*m + j];
 						}
 					}
 				}
