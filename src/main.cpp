@@ -42,36 +42,36 @@ namespace solution{
 		#pragma omp parallel for
 		for(int i = 0; i < n * m; ++i) result[i] = 0.0f;
 
-		// #pragma omp parallel
-		// {
-		// 	int tid = omp_get_thread_num();
-		// 	int tt = omp_get_num_threads();
-		// 	for(int i=0; i<n; i++)
-		// 	{
-		// 		for(int l=0; l<k; l++)
-		// 		{
-		// 			if(i%tt!=tid) continue;
-		// 			float mli = m1[i*k + l];
-		// 			for(int j=0; j<m; j++)
-		// 			{
-		// 				result[i*m + j] += mli * m2[l*m +j];
-		// 			}
-		// 		}
-		// 	}
-		// }
-
-		#pragma omp parallel for schedule(dynamic)
-		for(int i=0; i<n; i++)
+		#pragma omp parallel
 		{
-			for(int l=0; l<k; l++)
+			int tid = omp_get_thread_num();
+			int tt = omp_get_num_threads();
+			for(int i=0; i<n; i++)
 			{
-				float mli = m1[i*k + l];
-				for(int j=0; j<m; j++)
+				for(int l=0; l<k; l++)
 				{
-					result[i*m + j] += mli * m2[l*m + j];
+					if(i%tt!=tid) continue;
+					float mli = m1[i*k + l];
+					for(int j=0; j<m; j++)
+					{
+						result[i*m + j] += mli * m2[l*m +j];
+					}
 				}
 			}
 		}
+
+		// #pragma omp parallel for schedule(dynamic)
+		// for(int i=0; i<n; i++)
+		// {
+		// 	for(int l=0; l<k; l++)
+		// 	{
+		// 		float mli = m1[i*k + l];
+		// 		for(int j=0; j<m; j++)
+		// 		{
+		// 			result[i*m + j] += mli * m2[l*m + j];
+		// 		}
+		// 	}
+		// }
 
 		sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
 		sol_fs.close();
