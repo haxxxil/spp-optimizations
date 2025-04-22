@@ -46,9 +46,9 @@ namespace solution{
 		{
 			int tid = omp_get_thread_num();
 			int tt = omp_get_num_threads();
-			for(int i=0; i<n; i++)
+			for(int l=0; l<k; l++)
 			{
-				for(int l=0; l<k; l++)
+				for(int i=0; i<n; i++)
 				{
 					if(i%tt!=tid) continue;
 					float mli = m1[i*k + l];
