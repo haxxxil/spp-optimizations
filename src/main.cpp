@@ -55,7 +55,7 @@ namespace solution{
 		{
 			int tid = omp_get_thread_num();
 			int tt = omp_get_num_threads();
-			int js = 256;
+			int js = m;
 			for(int jb = 0; jb<m; jb+=js)
 			{
 				int je = jb + js;
