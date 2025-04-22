@@ -43,22 +43,7 @@ namespace solution{
 			result.get()[i] = 0.0f;
 		}
 		
-		// Transpose m2 for better memory access patterns
-		auto m2t = std::unique_ptr<float, void(*)(void*)>((float*)_mm_malloc(m * k * sizeof(float), 64), _mm_free);
-		
-		// Optimize transpose operation with AVX-512
-		#pragma omp parallel for schedule(static)
-		for(int j = 0; j < m; j += 16) {
-			for(int i = 0; i < k; i++) {
-				// Handle full 16-element chunks and edge cases
-				int jLimit = std::min(j + 16, m);
-				for(int jOffset = 0; jOffset < jLimit - j; jOffset++) {
-					m2t.get()[(j + jOffset) * k + i] = m2.get()[i * m + j + jOffset];
-				}
-			}
-		}
-		
-		// Define block sizes for better cache utilization
+		 // Define block sizes for better cache utilization
 		// Adjusted for AVX-512 and the specific CPU's cache sizes
 		const int BLOCK_I = 96;  // Block size for dimension n (rows of A)
 		const int BLOCK_J = 256; // Block size for dimension m (columns of B)
@@ -82,39 +67,54 @@ namespace solution{
 					const int i_end = std::min(i + BLOCK_I, n);
 					const int j_end = std::min(j + BLOCK_J, m);
 					
-					// Process blocks of k dimension for better cache utilization
-					for(int k_block = 0; k_block < k; k_block += BLOCK_K) {
-						const int k_end = std::min(k_block + BLOCK_K, k);
-						
-						// Process block with AVX-512 (16 floats at once)
-						for(int i_idx = i; i_idx < i_end; i_idx++) {
-							for(int j_idx = j; j_idx < j_end; j_idx += 16) { // Process 16 elements at once with AVX-512
-								
-								// Handle edge cases where j_idx+16 might go beyond j_end
-								int j_limit = std::min(j_idx + 16, j_end);
-								int j_valid = j_limit - j_idx;
-								
-								// Create mask for vector operations when handling edges
-								__mmask16 mask = (j_valid == 16) ? 0xFFFF : (1 << j_valid) - 1;
-								
-								// Load initial result values with mask
-								__m512 c_vec = _mm512_maskz_load_ps(mask, &result.get()[i_idx * m + j_idx]);
+					// Process block
+					for(int i_idx = i; i_idx < i_end; i_idx++) {
+						for(int j_idx = j; j_idx < j_end; j_idx += 16) { // Process 16 elements at once with AVX-512
+							
+							// Handle edge cases where j_idx+16 might go beyond j_end
+							int j_limit = std::min(j_idx + 16, j_end);
+							int j_valid = j_limit - j_idx;
+							
+							// Create mask for vector operations when handling edges
+							__mmask16 mask = (j_valid == 16) ? 0xFFFF : (1 << j_valid) - 1;
+							
+							// Load initial result values (zeros) with mask
+							__m512 c_vec = _mm512_setzero_ps();
+							
+							// Process blocks of k dimension for better cache utilization
+							for(int k_block = 0; k_block < k; k_block += BLOCK_K) {
+								const int k_end = std::min(k_block + BLOCK_K, k);
 								
 								// Inner product calculation
 								for(int k_idx = k_block; k_idx < k_end; k_idx++) {
 									// Broadcast the A element to all lanes
 									__m512 a_val = _mm512_set1_ps(m1.get()[i_idx * k + k_idx]);
 									
-									// Load elements from transposed B with mask
-									__m512 b_vec = _mm512_maskz_loadu_ps(mask, &m2t.get()[j_idx * k + k_idx]);
+									// For each element in the k dimension, we need to gather values from m2
+									// since values are not contiguous in memory
+									float b_vals[16] = {0};
+									
+									// Gather the B values (for AVX-512 we need 16 values)
+									for(int jj = 0; jj < j_valid; jj++) {
+										b_vals[jj] = m2.get()[k_idx * m + (j_idx + jj)];
+									}
+									
+									// Load B values into a vector
+									__m512 b_vec = _mm512_loadu_ps(b_vals);
 									
 									// Multiply and accumulate: c += a * b
 									c_vec = _mm512_fmadd_ps(a_val, b_vec, c_vec);
 								}
-								
-								// Store the result back with mask
-								_mm512_mask_store_ps(&result.get()[i_idx * m + j_idx], mask, c_vec);
 							}
+							
+							// Load the existing result values
+							__m512 existing_c = _mm512_maskz_loadu_ps(mask, &result.get()[i_idx * m + j_idx]);
+							
+							// Add the computed values to the existing values
+							c_vec = _mm512_add_ps(c_vec, existing_c);
+							
+							// Store the result back with mask
+							_mm512_mask_storeu_ps(&result.get()[i_idx * m + j_idx], mask, c_vec);
 						}
 					}
 				}
