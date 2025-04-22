@@ -55,15 +55,20 @@ namespace solution{
 		{
 			int tid = omp_get_thread_num();
 			int tt = omp_get_num_threads();
-			for(int i=0; i<n; i++)
+			int js = 64;
+			for(int jb = 0; jb<m; jb+=js)
 			{
-				for(int l=0; l<k; l++)
+				int je = jb + js;
+				for(int i=0; i<n; i++)
 				{
-					if(i%tt!=tid) continue;
-					float mli = m1p[i*k + l];
-					for(int j=0; j<m; j++)
+					for(int l=0; l<k; l++)
 					{
-						rp[i*m + j] += mli * m2p[l*m +j];
+						if(i%tt!=tid) continue;
+						float mli = m1p[i*k + l];
+						for(int j=jb; j<je; j++)
+						{
+							rp[i*m + j] += mli * m2p[l*m +j];
+						}
 					}
 				}
 			}
