@@ -155,9 +155,9 @@ namespace solution {
         // sol_fs.close();
         // STOP_TIMER(file_writing);
 
-        // Use msync to flush changes to the memory-mapped file
-        if (msync(result_data, sizeof(float) * n * m, MS_SYNC) == -1) {
-            perror("Error syncing result file");
+        // Use asynchronous writes to sol_path
+        if (msync(result_data, sizeof(float) * n * m, MS_ASYNC) == -1) {
+            perror("Error syncing result file asynchronously");
             exit(EXIT_FAILURE);
         }
 
