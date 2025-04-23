@@ -13,6 +13,9 @@
 #include <omp.h>
 #include <vector>
 #include <chrono>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 // Define a master switch for timing
 #define ENABLE_TIMING 1
@@ -38,11 +41,30 @@ namespace solution {
 
         // Read m1 and m2 in row-major format
         START_TIMER(file_reading);
-        std::vector<float> m1_data(n * k), m2_data(k * m);
-        m1_fs.read(reinterpret_cast<char*>(m1_data.data()), sizeof(float) * n * k);
-        m2_fs.read(reinterpret_cast<char*>(m2_data.data()), sizeof(float) * k * m);
-        m1_fs.close();
-        m2_fs.close();
+        // Use mmap for faster file reading
+        int m1_fd = open(m1_path.c_str(), O_RDONLY);
+        int m2_fd = open(m2_path.c_str(), O_RDONLY);
+
+        if (m1_fd == -1 || m2_fd == -1) {
+            perror("Error opening file");
+            exit(EXIT_FAILURE);
+        }
+
+        void* m1_map = mmap(nullptr, sizeof(float) * n * k, PROT_READ, MAP_PRIVATE, m1_fd, 0);
+        void* m2_map = mmap(nullptr, sizeof(float) * k * m, PROT_READ, MAP_PRIVATE, m2_fd, 0);
+
+        if (m1_map == MAP_FAILED || m2_map == MAP_FAILED) {
+            perror("Error mapping file");
+            exit(EXIT_FAILURE);
+        }
+
+        std::vector<float> m1_data(static_cast<float*>(m1_map), static_cast<float*>(m1_map) + n * k);
+        std::vector<float> m2_data(static_cast<float*>(m2_map), static_cast<float*>(m2_map) + k * m);
+
+        munmap(m1_map, sizeof(float) * n * k);
+        munmap(m2_map, sizeof(float) * k * m);
+        close(m1_fd);
+        close(m2_fd);
         STOP_TIMER(file_reading);
 
         // Convert m1 to CSR format
