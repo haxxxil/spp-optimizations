@@ -2,8 +2,8 @@
 
 // Choose either AVX2 or AVX512 based on what your processor supports
 // Uncomment only one of these:
-// #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+#pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -44,7 +44,6 @@ namespace solution {
 		auto m2 = std::unique_ptr<float, void(*)(void*)>(m2_data, _mm_free);
 		auto result = std::unique_ptr<float, void(*)(void*)>(result_data, _mm_free);
 
-
 		if (!m1 || !m2 || !result) {
             // Clean up any successfully allocated memory before throwing
             if(m1) _mm_free(m1.get());
@@ -56,6 +55,12 @@ namespace solution {
 		m1_fs.read(reinterpret_cast<char*>(m1.get()), sizeof(float) * n * k);
 		m2_fs.read(reinterpret_cast<char*>(m2.get()), sizeof(float) * k * m);
 		m1_fs.close(); m2_fs.close();
+
+        // #pragma omp parallel for
+        for(int i=0; i<n*m; i++)
+        {
+            result.get()[i] = 0.0f;
+        }
 
         std::vector<std::vector<std::pair<float, int>>> m1k(n);
         std::vector<std::vector<std::pair<float, int>>> m2k(m);
@@ -120,16 +125,16 @@ namespace solution {
                         __m512 product = _mm512_mul_ps(p_val_vec, q_val_vec);
                         
                         // Load current result values using gather
-                        __m512i vindex = _mm512_loadu_si512((__m512i*)q_indices);
-                        __m512 current_values = _mm512_i32gather_ps(vindex, result.get(), 4); // 4 bytes per float
+                        // __m512i vindex = _mm512_loadu_si512((__m512i*)q_indices);
+                        // __m512 current_values = _mm512_i32gather_ps(vindex, result.get(), 4); // 4 bytes per float
                         
-                        // Add product to current values
-                        __m512 updated_values = _mm512_add_ps(current_values, product);
+                        // // Add product to current values
+                        // __m512 updated_values = _mm512_add_ps(current_values, product);
                         
                         // Store results back using scatter
                         // _mm512_i32scatter_ps(result.get(), vindex, updated_values, 4); // 4 bytes per float
                         float temp[16];
-                        _mm512_storeu_ps(temp, updated_values);
+                        _mm512_storeu_ps(temp, product);
                         for (int i = 0; i < 16; i++) {
                             #pragma omp atomic
                             result.get()[q_indices[i]] += temp[i];
@@ -159,15 +164,15 @@ namespace solution {
                         __m256 product = _mm256_mul_ps(p_val_vec, q_val_vec);
                         
                         // Load current result values using gather
-                        __m256i vindex = _mm256_loadu_si256((__m256i*)q_indices);
-                        __m256 current_values = _mm256_i32gather_ps(result.get(), vindex, 4);
+                        // __m256i vindex = _mm256_loadu_si256((__m256i*)q_indices);
+                        // __m256 current_values = _mm256_i32gather_ps(result.get(), vindex, 4);
                         
-                        // Add product to current values
-                        __m256 updated_values = _mm256_add_ps(current_values, product);
+                        // // Add product to current values
+                        // __m256 updated_values = _mm256_add_ps(current_values, product);
                         
                         // Store results back manually (AVX2 doesn't have scatter)
                         float temp[8];
-                        _mm256_storeu_ps(temp, updated_values);
+                        _mm256_storeu_ps(temp, product);
                         for (int i = 0; i < 8; i++) {
                             #pragma omp atomic
                             result.get()[q_indices[i]] += temp[i];
@@ -178,6 +183,7 @@ namespace solution {
                 
                 // Process remaining elements
                 for (; q_idx < q_size; q_idx++) {
+                    #pragma omp atomic
                     result.get()[base_idx + m2k[l][q_idx].second] += p_val * m2k[l][q_idx].first;
                 }
             }
