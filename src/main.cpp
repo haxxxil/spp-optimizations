@@ -11,43 +11,6 @@
 #include <string>
 #include <omp.h>
 #include <vector>
-#include <bitset>
-#include <functional>
-
-inline void set_bit(__m512i* bitset, int index) {
-    int chunk = index / 512;
-    int offset = index % 512;
-    __m512i mask = _mm512_set1_epi64(1ULL << offset);
-    bitset[chunk] = _mm512_or_si512(bitset[chunk], mask);
-}
-
-inline bool test_bit(const __m512i* bitset, int index) {
-    int chunk = index / 512;
-    int offset = index % 512;
-    __m512i mask = _mm512_set1_epi64(1ULL << offset);
-    __m512i result = _mm512_and_si512(bitset[chunk], mask);
-    return !_mm512_test_epi64_mask(result, _mm512_setzero_si512());
-}
-
-inline void and_bitsets(const __m512i* bitset1, const __m512i* bitset2, __m512i* result, int num_chunks) {
-    for (int i = 0; i < num_chunks; ++i) {
-        result[i] = _mm512_and_si512(bitset1[i], bitset2[i]);
-    }
-}
-
-inline void iterate_set_bits(const __m512i* bitset, int size, int num_chunks, std::function<void(int)> callback) {
-    for (int chunk = 0; chunk < num_chunks; ++chunk) {
-        __m512i current = bitset[chunk];
-        for (int offset = 0; offset < 512; ++offset) {
-            if (_mm512_test_epi64_mask(current, _mm512_set1_epi64(1ULL << offset))) {
-                int index = chunk * 512 + offset;
-                if (index < size) {
-                    callback(index);
-                }
-            }
-        }
-    }
-}
 
 namespace solution {
     std::string compute(const std::string &m1_path, const std::string &m2_path, int n, int k, int m) {
@@ -62,33 +25,35 @@ namespace solution {
         m1_fs.close();
         m2_fs.close();
 
-        // Create bitsets for m1 and m2
-		auto start = std::chrono::high_resolution_clock::now();
-		// const std::string student_sol_path = solution::compute(m1_path, m2_path, n, k, m);
-        int num_chunks = (k + 511) / 512;
-        std::vector<__m512i> m1_bitsets(n * num_chunks, _mm512_setzero_si512());
-        std::vector<__m512i> m2_bitsets(m * num_chunks, _mm512_setzero_si512());
-
-        #pragma omp parallel for collapse(2) schedule(dynamic, 64)
-		for (int i = 0; i < n; ++i) {
+        // Convert m1 to CSR format
+        std::vector<int> m1_row_ptr(n + 1, 0), m1_col_idx;
+        std::vector<float> m1_values;
+        for (int i = 0; i < n; ++i) {
             for (int j = 0; j < k; ++j) {
-                if (m1_data[i * k + j] != 0.0f) {
-                    set_bit(m1_bitsets.data() + i * num_chunks, j);
+                float val = m1_data[i * k + j];
+				// std::cerr<<i<<" "<<j<<" "<<std::to_string(val)<<"\n";
+                if (val - 0.0f > 1e-6f) {
+                    m1_col_idx.push_back(j);
+                    m1_values.push_back(val);
                 }
             }
+            m1_row_ptr[i + 1] = m1_col_idx.size();
         }
 
-		#pragma omp parallel for collapse(2) schedule(dynamic, 64)
-        for (int j = 0; j < m; ++j) {
-            for (int i = 0; i < k; ++i) {
-                if (m2_data[i * m + j] != 0.0f) {
-                    set_bit(m2_bitsets.data() + j * num_chunks, i);
+        // Convert m2 to CSC format
+        std::vector<int> m2_row_ptr(k + 1, 0), m2_col_idx;
+        std::vector<float> m2_values;
+        for (int i = 0; i < k; ++i) {
+            for (int j = 0; j < m; ++j) {
+                float val = m2_data[i * m + j];
+				// std::cerr<<i<<" "<<j<<" "<<std::to_string(val)<<"\n";
+                if (val - 0.0f > 1e-6f) {
+                    m2_col_idx.push_back(j);
+                    m2_values.push_back(val);
                 }
             }
+            m2_row_ptr[i + 1] = m2_col_idx.size();
         }
-		auto stop = std::chrono::high_resolution_clock::now();
-		auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
-		std::cout<<"Format time: "<<duration.count()<<" ms\n";
 
         // Allocate result matrix
         float* result_data = (float*)_mm_malloc(n * m * sizeof(float), 64);
@@ -102,15 +67,23 @@ namespace solution {
             }
         }
 
-        // Sparse matrix multiplication using bitsets
-        #pragma omp parallel for collapse(2) schedule(dynamic, 16)
+        // Sparse matrix multiplication (CSR x CSC)
+        #pragma omp parallel for
         for (int i = 0; i < n; ++i) {
-            for (int j = 0; j < m; ++j) {
-                std::vector<__m512i> common(num_chunks, _mm512_setzero_si512());
-                and_bitsets(m1_bitsets.data() + i * num_chunks, m2_bitsets.data() + j * num_chunks, common.data(), num_chunks);
-                iterate_set_bits(common.data(), k, num_chunks, [&](int idx) {
-                    result.get()[i * m + j] += m1_data[i * k + idx] * m2_data[idx * m + j];
-                });
+			__builtin_prefetch(result.get() + i*m, 1, 0);
+            for (int idx1 = m1_row_ptr[i]; idx1 < m1_row_ptr[i + 1]; ++idx1) {
+                int k_idx = m1_col_idx[idx1];
+                float val1 = m1_values[idx1];
+				// std::cerr<<" "<<i<<" "<<k_idx<<"\n";
+
+                for (int idx2 = m2_row_ptr[k_idx]; idx2 < m2_row_ptr[k_idx + 1]; ++idx2) {
+                    int j = m2_col_idx[idx2];
+                    float val2 = m2_values[idx2];
+					// std::cerr<<i<<" "<<j<<" reached\n";
+
+                    // #pragma omp atomic
+                    result.get()[i * m + j] += val1 * val2;
+                }
             }
         }
 
