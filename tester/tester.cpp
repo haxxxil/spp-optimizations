@@ -138,10 +138,15 @@ int main(int argc, char *argv[]){
 					for(int j=0; j<8; j++)
 					{
 						std::cout<<j<<" "<<std::to_string(sol_data[i+j])<<" "<<std::to_string(student_data[i+j])<<"\n";
+						float abs_e = std::abs(sol_data[i+j]-student_data[i+j]);
+						float rel_e = 1;
+						if(sol_data[i+j]) rel_e = abs_e/std::abs(sol_data[i+j]);
+						std::cout<<std::to_string(abs_e)<<" "<<rel_e<<" "<<(std::min(rel_e, abs_e)>error_threshold)<<"\n";
 					}
 				}
 				if(mask_result) 
 				{
+					std::cout << "Execution time: " << duration.count() << " ms" << std::endl;
 					__terminate_gracefully("Solution has higher scaled error than required.");
 				}
 			}
@@ -155,6 +160,7 @@ int main(int argc, char *argv[]){
 			// std::cout<<sol_val;
 			float rel_error = abs_diff / sol_val;
 			if (rel_error > error_threshold) {
+				std::cout << "Execution time: " << duration.count() << " ms" << std::endl;
 				__terminate_gracefully("Solution has higher relative error than required: " + std::to_string(rel_error));
 			}
 		}

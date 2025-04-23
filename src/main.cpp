@@ -1,6 +1,9 @@
 #pragma GCC optimize("O3,unroll-loops")
+
+// Choose either AVX2 or AVX512 based on what your processor supports
+// Uncomment only one of these:
 #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -12,6 +15,18 @@
 #include <omp.h>
 #include <vector>
 #include <cstring>
+
+// Define if we're using AVX-512
+#if defined(__AVX512F__)
+#define USE_AVX512 1
+#else
+#define USE_AVX512 0
+#endif
+
+// Function to check if AVX-512 is supported
+bool isAVX512Supported() {
+    return USE_AVX512;
+}
 
 namespace solution {
     std::string compute(const std::string &m1_path, const std::string &m2_path, int n, int k, int m){
@@ -42,148 +57,127 @@ namespace solution {
 		m2_fs.read(reinterpret_cast<char*>(m2.get()), sizeof(float) * k * m);
 		m1_fs.close(); m2_fs.close();
 
-		// Initialize result matrix to zero (important for accumulation)
-		// Can be partially vectorized, but a simple loop is clear here.
-		// for(int i = 0; i < n * m; ++i) result.get()[i] = 0.0f;
+        std::vector<std::vector<std::pair<float, int>>> m1k(n);
+        std::vector<std::vector<std::pair<float, int>>> m2k(m);
 
-        auto start = std::chrono::high_resolution_clock::now();
-        // Custom bitset implementation for sparse matrix operations
-        const int bits_per_word = 64;
-        const int words_needed_for_k = (k + bits_per_word - 1) / bits_per_word;
-        
-        // Allocate memory for bitsets
-        std::vector<std::vector<uint64_t>> m1_rows_bitsets(n, std::vector<uint64_t>(words_needed_for_k, 0));
-        std::vector<std::vector<uint64_t>> m2_cols_bitsets(m, std::vector<uint64_t>(words_needed_for_k, 0));
-        
-        // Build bitsets for each row of m1 (which elements are non-zero)
-        #pragma omp parallel for schedule(dynamic)
-        for (int i = 0; i < n; i++) {
-            for (int j = 0; j < k; j++) {
-                if (m1_data[i * k + j] != 0.0f) {
-                    m1_rows_bitsets[i][j / bits_per_word] |= (1ULL << (j % bits_per_word));
-                }
+        for(int i=0; i<n; i++)
+        {
+            // #pragma omp parallel for schedule(dynamic, 32)
+            for(int j=0; j<k; j++)
+            {
+                if(m1.get()[i*k + j]==0.0f) continue;
+                m1k[j].push_back({m1.get()[i*k + j], i});
             }
         }
-        
-        // Build bitsets for each column of m2 (which elements are non-zero)
         #pragma omp parallel for schedule(dynamic)
-        for (int j = 0; j < m; j++) {
-            for (int i = 0; i < k; i++) {
-                if (m2_data[i * m + j] != 0.0f) {
-                    m2_cols_bitsets[j][i / bits_per_word] |= (1ULL << (i % bits_per_word));
-                }
+        for(int i=0; i<k; i++)
+        {
+            for(int j=0; j<m; j++)
+            {
+                if(m2.get()[i*m + j]==0.0f) continue;
+                m2k[i].push_back({m2.get()[i*m + j], j});
             }
         }
-        
-        // Rearrange m2 into a more cache-friendly layout
-        // We'll split m2 into submatrices of 16 columns each
-        const int BLOCK_SIZE = 16;
-        const int num_blocks = (m + BLOCK_SIZE - 1) / BLOCK_SIZE;
-        
-        // New layout: [block_id][row_id][col_id_within_block]
-        float* m2_blocked_data = (float*)_mm_malloc(k * m * sizeof(float), 64);
-        auto m2_blocked = std::unique_ptr<float, void(*)(void*)>(m2_blocked_data, _mm_free);
-        
-        #pragma omp parallel for collapse(2)
-        for (int row = 0; row < k; row++) {
-            for (int block = 0; block < num_blocks; block++) {
-                for (int col = 0; col < BLOCK_SIZE; col++) {
-                    int global_col = block * BLOCK_SIZE + col;
-                    if (global_col < m) {
-                        // new_idx = block * (k * BLOCK_SIZE) + row * BLOCK_SIZE + col
-                        int new_idx = block * (k * BLOCK_SIZE) + row * BLOCK_SIZE + col;
-                        m2_blocked.get()[new_idx] = m2_data[row * m + global_col];
+
+        m1.reset();
+        m2.reset();
+
+        bool avx512_supported = isAVX512Supported();
+
+        #pragma omp parallel for schedule(dynamic)
+        for(int l=0; l<k; l++)
+        {
+            for(auto &p: m1k[l])
+            {
+                const float p_val = p.first;
+                const int p_row = p.second;
+                const int base_idx = p_row * m;
+                
+                const size_t q_size = m2k[l].size();
+                size_t q_idx = 0;
+
+#if USE_AVX512
+                // AVX-512 implementation when enabled
+                if (q_size >= 16) {
+                    // Broadcast p_val to all elements of the register
+                    __m512 p_val_vec = _mm512_set1_ps(p_val);
+                    
+                    // Process 16 elements at a time
+                    for (; q_idx + 15 < q_size; q_idx += 16) {
+                        // Prepare data for vectorized operations
+                        float q_vals[16];
+                        int q_indices[16];
+                        
+                        for (int i = 0; i < 16; i++) {
+                            q_vals[i] = m2k[l][q_idx + i].first;
+                            q_indices[i] = base_idx + m2k[l][q_idx + i].second;
+                        }
+                        
+                        // Load q values into vector register
+                        __m512 q_val_vec = _mm512_loadu_ps(q_vals);
+                        
+                        // Compute the products
+                        __m512 product = _mm512_mul_ps(p_val_vec, q_val_vec);
+                        
+                        // Load current result values using gather
+                        __m512i vindex = _mm512_loadu_si512((__m512i*)q_indices);
+                        __m512 current_values = _mm512_i32gather_ps(vindex, result.get(), 4); // 4 bytes per float
+                        
+                        // Add product to current values
+                        __m512 updated_values = _mm512_add_ps(current_values, product);
+                        
+                        // Store results back using scatter
+                        #pragma omp atomic
+                        _mm512_i32scatter_ps(result.get(), vindex, updated_values, 4); // 4 bytes per float
                     }
                 }
-            }
-        }
-        auto stop = std::chrono::high_resolution_clock::now();
-		auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
-		std::cout<<"Format time: "<<duration.count()<<"\n";
-        
-        
-
-        #pragma omp parallel for schedule(dynamic, 32)
-        for(int i=0; i<n*m; i++)
-        {
-            result.get()[i] = 0.0f;
-        }
-
-        int tt = 0;
-        
-        // Compute the sparse matrix multiplication with blocked m2
-        // #pragma omp parallel for schedule(dynamic)
-        for (int block = 0; block < num_blocks; block++) {
-            // Process blocks of columns for better cache locality
-            __builtin_prefetch(m2_blocked.get() + k*BLOCK_SIZE*block, 0, 3);
-            #pragma omp parallel for schedule(dynamic)
-            for (int i=0; i<n; i++) {
-                // Calculate the range of columns for this block
-                int start_col = block * BLOCK_SIZE;
-                int end_col = std::min(start_col + BLOCK_SIZE, m);
-                
-                // Process all columns in this block together for better cache usage
-                // for (int j = start_col; j < end_col; j++) {
-                //     __builtin_prefetch();
-                //     for(int w=0; w<words_needed_for_k; w++)
-                //     {
-
-                //     }
+#else
+                // AVX2 implementation for non-AVX512 builds
+                if (q_size >= 8) {
+                    // Broadcast p_val to all elements of the register
+                    __m256 p_val_vec = _mm256_set1_ps(p_val);
                     
-                //     // float sum = 0.0f;
-                    
-                //     // For each word in the bitsets
-                //     // for (int w = 0; w < words_needed_for_k; w++) {
-                //     //     // Find indices where both matrices have non-zero elements using AND
-                //     //     uint64_t common_indices = m1_rows_bitsets[i][w] & m2_cols_bitsets[j][w];
+                    // Process 8 elements at a time (AVX2 register width)
+                    for (; q_idx + 7 < q_size; q_idx += 8) {
+                        float q_vals[8];
+                        int q_indices[8];
                         
-                //     //     // If we have potential non-zeros to process
-                //     //     while (common_indices) {
-                //     //         // Find position of least significant bit
-                //     //         int pos = __builtin_ctzll(common_indices);
-                //     //         int idx = w * bits_per_word + pos;
-                            
-                //     //         if (idx < k) {
-                //     //             // Calculate the new block-based index for m2
-                //     //             int m2_blocked_idx = block * (k * BLOCK_SIZE) + idx * BLOCK_SIZE + (j - start_col);
-                //     //             sum += m1_data[i * k + idx] * m2_blocked[m2_blocked_idx];
-                //     //         }
-                            
-                //     //         // Clear the least significant bit
-                //     //         common_indices &= (common_indices - 1);
-                //     //     }
-                //     // }
-                    
-                //     // result[i * m + j] = sum;
-                // }
-                for(int w=0; w<words_needed_for_k; w++)
-                {
-                    for(int j=start_col; j<end_col; j++)
-                    {
-                        uint64_t common_indices = m1_rows_bitsets[i][w] & m2_cols_bitsets[j][w];
+                        for (int i = 0; i < 8; i++) {
+                            q_vals[i] = m2k[l][q_idx + i].first;
+                            q_indices[i] = base_idx + m2k[l][q_idx + i].second;
+                        }
                         
-                        // If we have potential non-zeros to process
-                        while (common_indices) {
-                            // Find position of least significant bit
-                            int pos = __builtin_ctzll(common_indices);
-                            int idx = w * bits_per_word + pos;
-                            
-                            // if (idx < k) {
-                            //     // Calculate the new block-based index for m2
-                            // }
-                            int m2_blocked_idx = block * (k * BLOCK_SIZE) + idx * BLOCK_SIZE + (j - start_col);
-                            result.get()[i*m + j] += m1_data[i * k + idx] * m2_blocked.get()[m2_blocked_idx];
-                            tt++;
-                            
-                            // Clear the least significant bit
-                            common_indices &= (common_indices - 1);
+                        // Load q values into vector register
+                        __m256 q_val_vec = _mm256_loadu_ps(q_vals);
+                        
+                        // Compute the products
+                        __m256 product = _mm256_mul_ps(p_val_vec, q_val_vec);
+                        
+                        // Load current result values using gather
+                        __m256i vindex = _mm256_loadu_si256((__m256i*)q_indices);
+                        __m256 current_values = _mm256_i32gather_ps(result.get(), vindex, 4);
+                        
+                        // Add product to current values
+                        __m256 updated_values = _mm256_add_ps(current_values, product);
+                        
+                        // Store results back manually (AVX2 doesn't have scatter)
+                        float temp[8];
+                        _mm256_storeu_ps(temp, updated_values);
+                        for (int i = 0; i < 8; i++) {
+                            #pragma omp atomic
+                            result.get()[q_indices[i]] += temp[i];
                         }
                     }
                 }
+#endif
+                
+                // Process remaining elements
+                for (; q_idx < q_size; q_idx++) {
+                    result.get()[base_idx + m2k[l][q_idx].second] += p_val * m2k[l][q_idx].first;
+                }
             }
         }
 
-        std::cout<<tt<<" products\n";
         
         // Write result matrix to file
         sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
