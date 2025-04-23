@@ -1,6 +1,6 @@
 #pragma GCC optimize("O3,unroll-loops")
 #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -108,12 +108,16 @@ namespace solution {
         {
             result.get()[i] = 0.0f;
         }
+
+        int tt = 0;
         
         // Compute the sparse matrix multiplication with blocked m2
-        #pragma omp parallel for collapse(2) schedule(dynamic)
-        for (int i = 0; i < n; i++) {
+        // #pragma omp parallel for schedule(dynamic)
+        for (int block = 0; block < num_blocks; block++) {
             // Process blocks of columns for better cache locality
-            for (int block = 0; block < num_blocks; block++) {
+            __builtin_prefetch(m2_blocked.get() + k*BLOCK_SIZE*block, 0, 3);
+            #pragma omp parallel for schedule(dynamic)
+            for (int i=0; i<n; i++) {
                 // Calculate the range of columns for this block
                 int start_col = block * BLOCK_SIZE;
                 int end_col = std::min(start_col + BLOCK_SIZE, m);
@@ -152,7 +156,6 @@ namespace solution {
                     
                 //     // result[i * m + j] = sum;
                 // }
-                __builtin_prefetch(m2_blocked.get() + k*BLOCK_SIZE*block, 0, 2);
                 for(int w=0; w<words_needed_for_k; w++)
                 {
                     for(int j=start_col; j<end_col; j++)
@@ -165,11 +168,12 @@ namespace solution {
                             int pos = __builtin_ctzll(common_indices);
                             int idx = w * bits_per_word + pos;
                             
-                            if (idx < k) {
-                                // Calculate the new block-based index for m2
-                                int m2_blocked_idx = block * (k * BLOCK_SIZE) + idx * BLOCK_SIZE + (j - start_col);
-                                result.get()[i*m + j] += m1_data[i * k + idx] * m2_blocked.get()[m2_blocked_idx];
-                            }
+                            // if (idx < k) {
+                            //     // Calculate the new block-based index for m2
+                            // }
+                            int m2_blocked_idx = block * (k * BLOCK_SIZE) + idx * BLOCK_SIZE + (j - start_col);
+                            result.get()[i*m + j] += m1_data[i * k + idx] * m2_blocked.get()[m2_blocked_idx];
+                            tt++;
                             
                             // Clear the least significant bit
                             common_indices &= (common_indices - 1);
@@ -178,6 +182,8 @@ namespace solution {
                 }
             }
         }
+
+        std::cout<<tt<<" products\n";
         
         // Write result matrix to file
         sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
