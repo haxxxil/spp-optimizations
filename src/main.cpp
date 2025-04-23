@@ -45,7 +45,7 @@ namespace solution {
         }
         
         // Build bitsets for each column of m2 (which elements are non-zero)
-        #pragma omp parallel for schedule(dynamic, 64)
+        #pragma omp parallel for schedule(dynamic)
         for (int j = 0; j < m; j++) {
             for (int i = 0; i < k; i++) {
                 if (m2_data[i * m + j] != 0.0f) {
@@ -54,36 +54,68 @@ namespace solution {
             }
         }
         
+        // Rearrange m2 into a more cache-friendly layout
+        // We'll split m2 into submatrices of 16 columns each
+        const int BLOCK_SIZE = 16;
+        const int num_blocks = (m + BLOCK_SIZE - 1) / BLOCK_SIZE;
+        
+        // New layout: [block_id][row_id][col_id_within_block]
+        std::vector<float> m2_blocked(k * m);
+        
+        #pragma omp parallel for collapse(2)
+        for (int row = 0; row < k; row++) {
+            for (int block = 0; block < num_blocks; block++) {
+                for (int col = 0; col < BLOCK_SIZE; col++) {
+                    int global_col = block * BLOCK_SIZE + col;
+                    if (global_col < m) {
+                        // new_idx = block * (k * BLOCK_SIZE) + row * BLOCK_SIZE + col
+                        int new_idx = block * (k * BLOCK_SIZE) + row * BLOCK_SIZE + col;
+                        m2_blocked[new_idx] = m2_data[row * m + global_col];
+                    }
+                }
+            }
+        }
+        
         // Allocate memory for the result
         std::vector<float> result(n * m, 0.0f);
         
-        // Compute the sparse matrix multiplication
+        // Compute the sparse matrix multiplication with blocked m2
         #pragma omp parallel for schedule(dynamic)
         for (int i = 0; i < n; i++) {
-            for (int j = 0; j < m; j++) {
-                float sum = 0.0f;
+            // Process blocks of columns for better cache locality
+            for (int block = 0; block < num_blocks; block++) {
+                // Calculate the range of columns for this block
+                int start_col = block * BLOCK_SIZE;
+                int end_col = std::min(start_col + BLOCK_SIZE, m);
                 
-                // For each word in the bitsets
-                for (int w = 0; w < words_needed_for_k; w++) {
-                    // Find indices where both matrices have non-zero elements using AND
-                    uint64_t common_indices = m1_rows_bitsets[i][w] & m2_cols_bitsets[j][w];
+                // Process all columns in this block together for better cache usage
+                for (int j = start_col; j < end_col; j++) {
+                    float sum = 0.0f;
                     
-                    // If we have potential non-zeros to process
-                    while (common_indices) {
-                        // Find position of least significant bit
-                        int pos = __builtin_ctzll(common_indices);
-                        int idx = w * bits_per_word + pos;
+                    // For each word in the bitsets
+                    for (int w = 0; w < words_needed_for_k; w++) {
+                        // Find indices where both matrices have non-zero elements using AND
+                        uint64_t common_indices = m1_rows_bitsets[i][w] & m2_cols_bitsets[j][w];
                         
-                        if (idx < k) {
-                            sum += m1_data[i * k + idx] * m2_data[idx * m + j];
+                        // If we have potential non-zeros to process
+                        while (common_indices) {
+                            // Find position of least significant bit
+                            int pos = __builtin_ctzll(common_indices);
+                            int idx = w * bits_per_word + pos;
+                            
+                            if (idx < k) {
+                                // Calculate the new block-based index for m2
+                                int m2_blocked_idx = block * (k * BLOCK_SIZE) + idx * BLOCK_SIZE + (j - start_col);
+                                sum += m1_data[i * k + idx] * m2_blocked[m2_blocked_idx];
+                            }
+                            
+                            // Clear the least significant bit
+                            common_indices &= (common_indices - 1);
                         }
-                        
-                        // Clear the least significant bit
-                        common_indices &= (common_indices - 1);
                     }
+                    
+                    result[i * m + j] = sum;
                 }
-                
-                result[i * m + j] = sum;
             }
         }
         
