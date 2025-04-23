@@ -1,7 +1,7 @@
 #pragma GCC optimize("O3,unroll-loops")
-#pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
 // Remove the conflicting target pragma that's causing issues
-// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -59,21 +59,16 @@ namespace solution {
             exit(EXIT_FAILURE);
         }
 
-        float* m1_data = (float*)malloc(sizeof(float) * n * k);
-        float* m2_data = (float*)malloc(sizeof(float) * k * m);
+        // Use mmap for direct access to matrix data
+        float* m1_data = static_cast<float*>(m1_map);
+        float* m2_data = static_cast<float*>(m2_map);
 
-        if (!m1_data || !m2_data) {
-            perror("Error allocating memory");
-            exit(EXIT_FAILURE);
-        }
+        // Remove unnecessary memory allocation and copying
+        // float* m1_data = (float*)malloc(sizeof(float) * n * k);
+        // float* m2_data = (float*)malloc(sizeof(float) * k * m);
+        // memcpy(m1_data, m1_map, sizeof(float) * n * k);
+        // memcpy(m2_data, m2_map, sizeof(float) * k * m);
 
-        memcpy(m1_data, m1_map, sizeof(float) * n * k);
-        memcpy(m2_data, m2_map, sizeof(float) * k * m);
-
-        munmap(m1_map, sizeof(float) * n * k);
-        munmap(m2_map, sizeof(float) * k * m);
-        close(m1_fd);
-        close(m2_fd);
         STOP_TIMER(file_reading);
 
         // Convert m1 to CSR format
@@ -151,6 +146,12 @@ namespace solution {
         sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
         sol_fs.close();
         STOP_TIMER(file_writing);
+
+        // Ensure munmap and close are called at the end of the function
+        munmap(m1_map, sizeof(float) * n * k);
+        munmap(m2_map, sizeof(float) * k * m);
+        close(m1_fd);
+        close(m2_fd);
 
         STOP_TIMER(total_computation);
         return sol_path;
