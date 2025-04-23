@@ -1,6 +1,6 @@
 #pragma GCC optimize("O3,unroll-loops")
 #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -28,9 +28,9 @@ namespace solution{
 		// }
 
 		// Block sizes for better cache utilization
-		const int BN = 1; // Block size for n dimension
-		const int BK = 512; // Block size for k dimension
-		const int BM = 512; // Block size for m dimension
+		const int BN = 64; // Block size for n dimension
+		const int BK = 64; // Block size for k dimension
+		const int BM = m; // Block size for m dimension
 
 		#pragma omp parallel for collapse(2)
 		for (int i0 = 0; i0 < n; i0 += BN) {
@@ -46,7 +46,7 @@ namespace solution{
 						for (int l = l0; l < lLimit; l++) {
 							const float m1_il = m1[i * k + l]; // Cache this value
 							// Prefetch the next block of m2 data
-							// __builtin_prefetch(&m2[l * m + j0], 0, 1);
+							__builtin_prefetch(&m2[l * m + j0], 0, 1);
 							for (int j = j0; j < jLimit; j++) {
 								result[i * m + j] += m1_il * m2[l * m + j];
 							}
