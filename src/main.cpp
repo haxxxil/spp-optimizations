@@ -127,8 +127,13 @@ namespace solution {
                         __m512 updated_values = _mm512_add_ps(current_values, product);
                         
                         // Store results back using scatter
-                        #pragma omp atomic
-                        _mm512_i32scatter_ps(result.get(), vindex, updated_values, 4); // 4 bytes per float
+                        // _mm512_i32scatter_ps(result.get(), vindex, updated_values, 4); // 4 bytes per float
+                        float temp[16];
+                        _mm512_storeu_ps(temp, updated_values);
+                        for (int i = 0; i < 16; i++) {
+                            #pragma omp atomic
+                            result.get()[q_indices[i]] += temp[i];
+                        }
                     }
                 }
 #else
