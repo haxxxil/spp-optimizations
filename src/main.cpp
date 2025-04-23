@@ -70,6 +70,7 @@ namespace solution {
         // Sparse matrix multiplication (CSR x CSC)
         #pragma omp parallel for
         for (int i = 0; i < n; ++i) {
+			__builtin_prefetch(result.get() + i*m, 1, 1);
             for (int idx1 = m1_row_ptr[i]; idx1 < m1_row_ptr[i + 1]; ++idx1) {
                 int k_idx = m1_col_idx[idx1];
                 float val1 = m1_values[idx1];
