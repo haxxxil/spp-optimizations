@@ -54,7 +54,7 @@ namespace solution {
         #pragma omp parallel for schedule(dynamic)
         for (int i = 0; i < n; i++) {
             for (int j = 0; j < k; j++) {
-                if (m1_data[i * k + j] != 0.0f) {
+                if (m1_data[i * k + j] - 0.0f > 1e-6f) {
                     m1_rows_bitsets[i][j / bits_per_word] |= (1ULL << (j % bits_per_word));
                 }
             }
