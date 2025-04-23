@@ -14,7 +14,7 @@
 namespace solution {
     // Cache-aware blocking parameters optimized for the given architecture
     // These sizes are tuned for Intel Xeon Gold 6226R CPU
-    constexpr int MC = 1024; // L1 cache blocking parameter
+    constexpr int MC = 256; // L1 cache blocking parameter
     constexpr int KC = 1024; // L2 cache blocking parameter
     constexpr int NC = 4096; // L3 cache blocking parameter
     
