@@ -49,7 +49,7 @@ namespace solution {
         }
 		auto stop = std::chrono::high_resolution_clock::now();
 		auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
-		std::cout<<"Format time: "<<duration.count<<" ms\n";
+		std::cout<<"Format time: "<<duration.count()<<" ms\n";
 
         // Allocate result matrix
         float* result_data = (float*)_mm_malloc(n * m * sizeof(float), 64);
