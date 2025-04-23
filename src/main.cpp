@@ -45,7 +45,7 @@ namespace solution {
         }
         
         // Build bitsets for each column of m2 (which elements are non-zero)
-        #pragma omp parallel for schedule(dynamic)
+        #pragma omp parallel for schedule(dynamic, 64)
         for (int j = 0; j < m; j++) {
             for (int i = 0; i < k; i++) {
                 if (m2_data[i * m + j] != 0.0f) {
