@@ -16,6 +16,10 @@
 #include <vector>
 #include <cstring>
 #include <chrono>  // Add chrono for timing
+#include <fcntl.h> // For open, close
+#include <unistd.h> // For read, write, close
+#include <sys/mman.h> // For mmap, munmap
+#include <sys/stat.h> // For file size determination
 
 // Timing macros
 #define TIMER_START(label) \
@@ -66,41 +70,129 @@ struct SparseMatrix {
 };
 
 namespace solution {
+    // Fast file loading using memory mapping
+    float* load_matrix_mmap(const std::string& filepath, size_t size_bytes) {
+        int fd = open(filepath.c_str(), O_RDONLY);
+        if (fd == -1) {
+            throw std::runtime_error("Failed to open input file: " + filepath);
+        }
+        
+        // Create memory mapping
+        void* mapped_data = mmap(nullptr, size_bytes, PROT_READ, MAP_PRIVATE, fd, 0);
+        close(fd); // Close file descriptor, mapping remains valid
+        
+        if (mapped_data == MAP_FAILED) {
+            throw std::runtime_error("Failed to memory map input file: " + filepath);
+        }
+        
+        // Advise the kernel about access pattern
+        madvise(mapped_data, size_bytes, MADV_SEQUENTIAL);
+        
+        // Allocate aligned memory for matrix data
+        float* matrix = (float*)_mm_malloc(size_bytes, 64);
+        if (!matrix) {
+            munmap(mapped_data, size_bytes);
+            throw std::runtime_error("Failed to allocate memory for matrix");
+        }
+        
+        // Copy data from mapped memory to aligned memory
+        memcpy(matrix, mapped_data, size_bytes);
+        
+        // Unmap the file
+        munmap(mapped_data, size_bytes);
+        
+        return matrix;
+    }
+    
+    // Fast file writing using direct I/O
+    void write_matrix_direct(const std::string& filepath, const float* data, size_t size_bytes) {
+        // Open file with O_DIRECT for faster writing if supported by filesystem
+        #ifdef O_DIRECT
+        int fd = open(filepath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_DIRECT, 0644);
+        if (fd == -1) {
+            // Try without O_DIRECT if it's not supported
+            fd = open(filepath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        }
+        #else
+        int fd = open(filepath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        #endif
+        
+        if (fd == -1) {
+            throw std::runtime_error("Failed to open output file: " + filepath);
+        }
+        
+        // Use large buffer size for better performance
+        constexpr size_t BUFFER_SIZE = 1024 * 1024; // 1MB buffer
+        size_t bytes_written = 0;
+        
+        while (bytes_written < size_bytes) {
+            size_t chunk_size = std::min(BUFFER_SIZE, size_bytes - bytes_written);
+            ssize_t result = write(fd, reinterpret_cast<const char*>(data) + bytes_written, chunk_size);
+            
+            if (result == -1) {
+                close(fd);
+                throw std::runtime_error("Error writing to file: " + filepath);
+            }
+            
+            bytes_written += result;
+        }
+        
+        // Ensure data is written to disk
+        fsync(fd);
+        close(fd);
+    }
+
     std::string compute(const std::string &m1_path, const std::string &m2_path, int n, int k, int m){
         TIMER_START(total);
         std::string sol_path = std::filesystem::temp_directory_path() / "student_sol.dat";
-        std::ofstream sol_fs(sol_path, std::ios::binary);
-        std::ifstream m1_fs(m1_path, std::ios::binary), m2_fs(m2_path, std::ios::binary);
+        
+        // Calculate matrix sizes
+        const size_t m1_size = sizeof(float) * n * k;
+        const size_t m2_size = sizeof(float) * k * m;
+        const size_t result_size = sizeof(float) * n * m;
 
-        // Allocate memory for input and output matrices
+        // Allocate memory for output matrix
         TIMER_START(allocation);
-        float* m1_data = (float*)_mm_malloc(n * k * sizeof(float), 64);
-        float* m2_data = (float*)_mm_malloc(k * m * sizeof(float), 64);
-        float* result_data = (float*)_mm_malloc(n * m * sizeof(float), 64);
-
-        auto m1 = std::unique_ptr<float, void(*)(void*)>(m1_data, _mm_free);
-        auto m2 = std::unique_ptr<float, void(*)(void*)>(m2_data, _mm_free);
+        float* result_data = (float*)_mm_malloc(result_size, 64);
         auto result = std::unique_ptr<float, void(*)(void*)>(result_data, _mm_free);
-        TIMER_END(allocation);
-
-        if (!m1 || !m2 || !result) {
-            if(m1) _mm_free(m1.get());
-            if(m2) _mm_free(m2.get());
-            if(result) _mm_free(result.get());
-            throw std::runtime_error("Failed to allocate aligned memory for matrices.");
+        
+        if (!result) {
+            throw std::runtime_error("Failed to allocate aligned memory for result matrix.");
         }
-
-        // Read matrix data from files
-        TIMER_START(file_loading);
-        m1_fs.read(reinterpret_cast<char*>(m1.get()), sizeof(float) * n * k);
-        m2_fs.read(reinterpret_cast<char*>(m2.get()), sizeof(float) * k * m);
-        m1_fs.close(); m2_fs.close();
-        TIMER_END(file_loading);
+        TIMER_END(allocation);
 
         // Initialize result matrix
         TIMER_START(result_init);
-        memset(result.get(), 0, n * m * sizeof(float));
+        memset(result.get(), 0, result_size);
         TIMER_END(result_init);
+
+        // Read matrix data from files using memory mapping for better performance
+        TIMER_START(file_loading);
+        
+        // Use parallel file loading
+        float *m1_data, *m2_data;
+        #pragma omp parallel sections
+        {
+            #pragma omp section
+            {
+                m1_data = load_matrix_mmap(m1_path, m1_size);
+            }
+            #pragma omp section
+            {
+                m2_data = load_matrix_mmap(m2_path, m2_size);
+            }
+        }
+        
+        auto m1 = std::unique_ptr<float, void(*)(void*)>(m1_data, _mm_free);
+        auto m2 = std::unique_ptr<float, void(*)(void*)>(m2_data, _mm_free);
+        
+        if (!m1 || !m2) {
+            if(m1) _mm_free(m1.get());
+            if(m2) _mm_free(m2.get());
+            if(result) _mm_free(result.get());
+            throw std::runtime_error("Failed to load input matrices.");
+        }
+        TIMER_END(file_loading);
 
         // Count non-zeros in each matrix to allocate sparse format
         TIMER_START(count_nonzeros);
@@ -289,8 +381,7 @@ namespace solution {
         
         // Write result matrix to file
         TIMER_START(file_writing);
-        sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
-        sol_fs.close();
+        write_matrix_direct(sol_path, result.get(), result_size);
         TIMER_END(file_writing);
         
         TIMER_END(total);
