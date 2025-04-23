@@ -12,6 +12,42 @@
 #include <omp.h>
 #include <vector>
 #include <bitset>
+#include <functional>
+
+inline void set_bit(__m512i* bitset, int index) {
+    int chunk = index / 512;
+    int offset = index % 512;
+    __m512i mask = _mm512_set1_epi64(1ULL << offset);
+    bitset[chunk] = _mm512_or_si512(bitset[chunk], mask);
+}
+
+inline bool test_bit(const __m512i* bitset, int index) {
+    int chunk = index / 512;
+    int offset = index % 512;
+    __m512i mask = _mm512_set1_epi64(1ULL << offset);
+    __m512i result = _mm512_and_si512(bitset[chunk], mask);
+    return !_mm512_test_epi64_mask(result, _mm512_setzero_si512());
+}
+
+inline void and_bitsets(const __m512i* bitset1, const __m512i* bitset2, __m512i* result, int num_chunks) {
+    for (int i = 0; i < num_chunks; ++i) {
+        result[i] = _mm512_and_si512(bitset1[i], bitset2[i]);
+    }
+}
+
+inline void iterate_set_bits(const __m512i* bitset, int size, int num_chunks, std::function<void(int)> callback) {
+    for (int chunk = 0; chunk < num_chunks; ++chunk) {
+        __m512i current = bitset[chunk];
+        for (int offset = 0; offset < 512; ++offset) {
+            if (_mm512_test_epi64_mask(current, _mm512_set1_epi64(1ULL << offset))) {
+                int index = chunk * 512 + offset;
+                if (index < size) {
+                    callback(index);
+                }
+            }
+        }
+    }
+}
 
 namespace solution {
     std::string compute(const std::string &m1_path, const std::string &m2_path, int n, int k, int m) {
@@ -29,12 +65,15 @@ namespace solution {
         // Create bitsets for m1 and m2
 		auto start = std::chrono::high_resolution_clock::now();
 		// const std::string student_sol_path = solution::compute(m1_path, m2_path, n, k, m);
-        std::vector<std::bitset<4096>> m1_bitsets(n), m2_bitsets(m);
+        int num_chunks = (k + 511) / 512;
+        std::vector<__m512i> m1_bitsets(n * num_chunks, _mm512_setzero_si512());
+        std::vector<__m512i> m2_bitsets(m * num_chunks, _mm512_setzero_si512());
+
         #pragma omp parallel for collapse(2) schedule(dynamic, 64)
 		for (int i = 0; i < n; ++i) {
             for (int j = 0; j < k; ++j) {
                 if (m1_data[i * k + j] != 0.0f) {
-                    m1_bitsets[i].set(j);
+                    set_bit(m1_bitsets.data() + i * num_chunks, j);
                 }
             }
         }
@@ -43,7 +82,7 @@ namespace solution {
         for (int j = 0; j < m; ++j) {
             for (int i = 0; i < k; ++i) {
                 if (m2_data[i * m + j] != 0.0f) {
-                    m2_bitsets[j].set(i);
+                    set_bit(m2_bitsets.data() + j * num_chunks, i);
                 }
             }
         }
@@ -67,12 +106,11 @@ namespace solution {
         #pragma omp parallel for collapse(2) schedule(dynamic, 16)
         for (int i = 0; i < n; ++i) {
             for (int j = 0; j < m; ++j) {
-                std::bitset<4096> common = m1_bitsets[i] & m2_bitsets[j];
-                for (int idx = 0; idx < k; ++idx) {
-                    if (common.test(idx)) {
-                        result.get()[i * m + j] += m1_data[i * k + idx] * m2_data[idx * m + j];
-                    }
-                }
+                std::vector<__m512i> common(num_chunks, _mm512_setzero_si512());
+                and_bitsets(m1_bitsets.data() + i * num_chunks, m2_bitsets.data() + j * num_chunks, common.data(), num_chunks);
+                iterate_set_bits(common.data(), k, num_chunks, [&](int idx) {
+                    result.get()[i * m + j] += m1_data[i * k + idx] * m2_data[idx * m + j];
+                });
             }
         }
 
