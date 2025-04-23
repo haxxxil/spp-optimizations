@@ -2,8 +2,8 @@
 
 // Choose either AVX2 or AVX512 based on what your processor supports
 // Uncomment only one of these:
-#pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
+#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -84,8 +84,8 @@ namespace solution {
             }
         }
 
-        m1.reset();
-        m2.reset();
+        // m1.reset();
+        // m2.reset();
 
         bool avx512_supported = isAVX512Supported();
 
