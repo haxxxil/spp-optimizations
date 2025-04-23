@@ -16,6 +16,7 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <string.h>
 
 // Define a master switch for timing
 #define ENABLE_TIMING 1
@@ -58,8 +59,16 @@ namespace solution {
             exit(EXIT_FAILURE);
         }
 
-        std::vector<float> m1_data(static_cast<float*>(m1_map), static_cast<float*>(m1_map) + n * k);
-        std::vector<float> m2_data(static_cast<float*>(m2_map), static_cast<float*>(m2_map) + k * m);
+        float* m1_data = (float*)malloc(sizeof(float) * n * k);
+        float* m2_data = (float*)malloc(sizeof(float) * k * m);
+
+        if (!m1_data || !m2_data) {
+            perror("Error allocating memory");
+            exit(EXIT_FAILURE);
+        }
+
+        memcpy(m1_data, m1_map, sizeof(float) * n * k);
+        memcpy(m2_data, m2_map, sizeof(float) * k * m);
 
         munmap(m1_map, sizeof(float) * n * k);
         munmap(m2_map, sizeof(float) * k * m);
