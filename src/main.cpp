@@ -1,6 +1,6 @@
 #pragma GCC optimize("O3,unroll-loops")
 #pragma GCC target("avx2,bmi,bmi2,lzcnt,popcnt")
-#pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
+// #pragma GCC target("avx512f,avx512cd,avx512bw,avx512dq,avx512vl,bmi,bmi2,lzcnt,popcnt")
 
 #include <immintrin.h>
 #include <iostream>
@@ -30,12 +30,16 @@ namespace solution {
         std::vector<int> m1_row_ptr(n + 1, 0), m1_col_idx;
         std::vector<float> m1_values;
         for (int i = 0; i < n; ++i) {
+            #pragma omp parallel for
             for (int j = 0; j < k; ++j) {
                 float val = m1_data[i * k + j];
 				// std::cerr<<i<<" "<<j<<" "<<std::to_string(val)<<"\n";
                 if (val - 0.0f > 1e-6f) {
-                    m1_col_idx.push_back(j);
-                    m1_values.push_back(val);
+                    #pragma omp critical
+                    {
+                        m1_col_idx.push_back(j);
+                        m1_values.push_back(val);
+                    }
                 }
             }
             m1_row_ptr[i + 1] = m1_col_idx.size();
@@ -45,12 +49,16 @@ namespace solution {
         std::vector<int> m2_row_ptr(k + 1, 0), m2_col_idx;
         std::vector<float> m2_values;
         for (int i = 0; i < k; ++i) {
+            #pragma omp parallel for
             for (int j = 0; j < m; ++j) {
                 float val = m2_data[i * m + j];
 				// std::cerr<<i<<" "<<j<<" "<<std::to_string(val)<<"\n";
                 if (val - 0.0f > 1e-6f) {
-                    m2_col_idx.push_back(j);
-                    m2_values.push_back(val);
+                    #pragma omp critical
+                    {
+                        m2_col_idx.push_back(j);
+                        m2_values.push_back(val);
+                    }
                 }
             }
             m2_row_ptr[i + 1] = m2_col_idx.size();
