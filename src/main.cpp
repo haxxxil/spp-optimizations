@@ -42,6 +42,10 @@ namespace solution {
         m1_fs.close();
         m2_fs.close();
 
+        auto start = std::chrono::high_resolution_clock::now();
+		// const std::string student_sol_path = solution::compute(m1_path, m2_path, n, k, m);
+		
+
         // Custom bitset implementation for sparse matrix operations
         const int bits_per_word = 64;
         const int words_needed_for_k = (k + bits_per_word - 1) / bits_per_word;
@@ -69,6 +73,9 @@ namespace solution {
                 }
             }
         }
+        auto stop = std::chrono::high_resolution_clock::now();
+		auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
+        std::cout<<"Format time: "<<duration.count()<<"\n";
         
         // Allocate memory for the result
         std::vector<float> result(n * m, 0.0f);
