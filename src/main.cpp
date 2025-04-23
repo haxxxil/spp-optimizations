@@ -14,8 +14,8 @@
 namespace solution {
     // Cache-aware blocking parameters optimized for the given architecture
     // These sizes are tuned for Intel Xeon Gold 6226R CPU
-    constexpr int MC = 256; // L1 cache blocking parameter
-    constexpr int KC = 512; // L2 cache blocking parameter
+    constexpr int MC = 1024; // L1 cache blocking parameter
+    constexpr int KC = 1024; // L2 cache blocking parameter
     constexpr int NC = 4096; // L3 cache blocking parameter
     
     // Micro-kernel blocking parameters for register blocking
@@ -24,8 +24,6 @@ namespace solution {
 
     // Helper function to pack matrix B into contiguous block for better cache access
     inline void pack_matrix_b(const float* B, float* B_packed, int k, int m, int k_start, int k_size, int m_start, int m_size) {
-        // Parallelize the packing of matrix B across column blocks
-        #pragma omp parallel for schedule(dynamic)
         for (int j = 0; j < m_size; j += NR) {
             const int j_max = std::min(m_size, j + NR);
             for (int p = 0; p < k_size; p++) {
@@ -39,8 +37,6 @@ namespace solution {
     
     // Helper function to pack matrix A into contiguous block for better cache access
     inline void pack_matrix_a(const float* A, float* A_packed, int n, int k, int n_start, int n_size, int k_start, int k_size) {
-        // Parallelize the packing of matrix A across row blocks
-        #pragma omp parallel for schedule(dynamic)
         for (int i = 0; i < n_size; i += MR) {
             const int i_max = std::min(n_size, i + MR);
             for (int p = 0; p < k_size; p++) {
@@ -114,48 +110,25 @@ namespace solution {
         // Allocate aligned memory for A_packed
         float* A_packed = static_cast<float*>(aligned_alloc(64, n_size * k_size * sizeof(float)));
     
-        // Pack A matrix for better memory access - this is now parallelized internally
+        // Pack A matrix for better memory access
         pack_matrix_a(A, A_packed, n, k, n_start, n_size, k_start, k_size);
     
-        // Use additional parallelism for large blocks
-        if (n_size > MR * 4 && m_size > NR * 4) {
-            #pragma omp parallel for collapse(2) schedule(dynamic)
-            for (int i = 0; i < n_size; i += MR) {
-                for (int j = 0; j < m_size; j += NR) {
-                    const int i_max = std::min(n_size, i + MR);
-                    const int j_max = std::min(m_size, j + NR);
-                    
-                    // Point to the correct position in matrix C
-                    float* C_block = &C[(i + n_start) * m + (j + m_start)];
-                    
-                    // Call the appropriate micro-kernel based on available vector instructions
-                    if (use_avx512) {
-                        #if defined(__AVX512F__)
-                        compute_block_avx512(A_packed + i * k_size, B_packed + j * k_size, C_block, m, k_size);
-                        #endif
-                    } else {
-                        compute_block_avx2(A_packed + i * k_size, B_packed + j * k_size, C_block, m, k_size);
-                    }
-                }
-            }
-        } else {
-            // For smaller blocks, avoid the overhead of creating threads
-            for (int i = 0; i < n_size; i += MR) {
-                const int i_max = std::min(n_size, i + MR);
-                for (int j = 0; j < m_size; j += NR) {
-                    const int j_max = std::min(m_size, j + NR);
-                    
-                    // Point to the correct position in matrix C
-                    float* C_block = &C[(i + n_start) * m + (j + m_start)];
-                    
-                    // Call the appropriate micro-kernel based on available vector instructions
-                    if (use_avx512) {
-                        #if defined(__AVX512F__)
-                        compute_block_avx512(A_packed + i * k_size, B_packed + j * k_size, C_block, m, k_size);
-                        #endif
-                    } else {
-                        compute_block_avx2(A_packed + i * k_size, B_packed + j * k_size, C_block, m, k_size);
-                    }
+        // Process sub-blocks in C
+        for (int i = 0; i < n_size; i += MR) {
+            const int i_max = std::min(n_size, i + MR);
+            for (int j = 0; j < m_size; j += NR) {
+                const int j_max = std::min(m_size, j + NR);
+                
+                // Point to the correct position in matrix C
+                float* C_block = &C[(i + n_start) * m + (j + m_start)];
+                
+                // Call the appropriate micro-kernel based on available vector instructions
+                if (use_avx512) {
+                    #if defined(__AVX512F__)
+                    compute_block_avx512(A_packed + i * k_size, B_packed + j * k_size, C_block, m, k_size);
+                    #endif
+                } else {
+                    compute_block_avx2(A_packed + i * k_size, B_packed + j * k_size, C_block, m, k_size);
                 }
             }
         }
@@ -168,16 +141,9 @@ namespace solution {
         // Allocate memory for packing B at each level
         float* B_packed = static_cast<float*>(aligned_alloc(64, KC * NC * sizeof(float)));
         
-        // Configure OpenMP for nested parallelism
+        // Set the number of threads based on the system
         int num_threads = omp_get_max_threads();
         omp_set_num_threads(num_threads);
-        
-        // Enable nested parallelism with controlled thread allocation
-        omp_set_nested(1);
-        
-        // Determine thread distribution based on problem size and hardware
-        int outer_threads = std::min(num_threads, (n + MC - 1) / MC);
-        int packing_threads = std::max(2, num_threads / outer_threads);
         
         // L3 cache blocking
         for (int k_outer = 0; k_outer < k; k_outer += KC) {
@@ -186,15 +152,11 @@ namespace solution {
             for (int m_outer = 0; m_outer < m; m_outer += NC) {
                 const int m_size = std::min(m - m_outer, NC);
                 
-                // Pack B for current KC x NC block using parallel threads
-                #pragma omp parallel num_threads(packing_threads)
-                {
-                    #pragma omp single
-                    pack_matrix_b(B, B_packed, k, m, k_outer, k_size, m_outer, m_size);
-                }
+                // Pack B for current KC x NC block
+                pack_matrix_b(B, B_packed, k, m, k_outer, k_size, m_outer, m_size);
                 
                 // Parallelize the computation across rows of A
-                #pragma omp parallel for num_threads(outer_threads) schedule(dynamic)
+                #pragma omp parallel for schedule(dynamic)
                 for (int n_outer = 0; n_outer < n; n_outer += MC) {
                     const int n_size = std::min(n - n_outer, MC);
                     
