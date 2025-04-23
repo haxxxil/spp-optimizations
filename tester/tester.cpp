@@ -132,14 +132,14 @@ int main(int argc, char *argv[]){
 				__m256 scaled_threshold_vec = _mm256_mul_ps(sol_vec, threshold_vec);
 				__m256 mask = _mm256_cmp_ps(abs_diff_vec, scaled_threshold_vec, _CMP_GT_OQ);
 				std::int32_t mask_result = _mm256_movemask_ps(mask);
-				// if(mask_result)
-				// {
-				// 	std::cout<<"i val: "<<i<<"\n";
-				// 	for(int j=0; j<8; j++)
-				// 	{
-				// 		std::cout<<j<<" "<<std::to_string(sol_data[i+j])<<" "<<std::to_string(student_data[i])<<"\n";
-				// 	}
-				// }
+				if(mask_result)
+				{
+					std::cout<<"i val: "<<i<<"\n";
+					for(int j=0; j<8; j++)
+					{
+						std::cout<<j<<" "<<std::to_string(sol_data[i+j])<<" "<<std::to_string(student_data[i+j])<<"\n";
+					}
+				}
 				if(mask_result) 
 				{
 					__terminate_gracefully("Solution has higher scaled error than required.");
