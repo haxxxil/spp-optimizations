@@ -11,6 +11,7 @@
 #include <string>
 #include <omp.h>
 #include <vector>
+#include <cstring>
 
 namespace solution {
     std::string compute(const std::string &m1_path, const std::string &m2_path, int n, int k, int m) {
@@ -25,72 +26,71 @@ namespace solution {
         m1_fs.close();
         m2_fs.close();
 
-        // Convert m1 to CSR format
-        std::vector<int> m1_row_ptr(n + 1, 0), m1_col_idx;
-        std::vector<float> m1_values;
-        for (int i = 0; i < n; ++i) {
-            for (int j = 0; j < k; ++j) {
-                float val = m1_data[i * k + j];
-				// std::cerr<<i<<" "<<j<<" "<<std::to_string(val)<<"\n";
-                if (val - 0.0f > 1e-6f) {
-                    m1_col_idx.push_back(j);
-                    m1_values.push_back(val);
-                }
-            }
-            m1_row_ptr[i + 1] = m1_col_idx.size();
-        }
-
-        // Convert m2 to CSC format
-        std::vector<int> m2_row_ptr(k + 1, 0), m2_col_idx;
-        std::vector<float> m2_values;
-        for (int i = 0; i < k; ++i) {
-            for (int j = 0; j < m; ++j) {
-                float val = m2_data[i * m + j];
-				// std::cerr<<i<<" "<<j<<" "<<std::to_string(val)<<"\n";
-                if (val - 0.0f > 1e-6f) {
-                    m2_col_idx.push_back(j);
-                    m2_values.push_back(val);
-                }
-            }
-            m2_row_ptr[i + 1] = m2_col_idx.size();
-        }
-
-        // Allocate result matrix
-        float* result_data = (float*)_mm_malloc(n * m * sizeof(float), 64);
-        auto result = std::unique_ptr<float, void(*)(void*)>(result_data, _mm_free);
-
-        // Initialize result matrix to zero
-        #pragma omp parallel for collapse(2)
-        for (int i = 0; i < n; ++i) {
-            for (int j = 0; j < m; ++j) {
-                result.get()[i * m + j] = 0.0f;
-            }
-        }
-
-        // Sparse matrix multiplication (CSR x CSC)
-        #pragma omp parallel for
-        for (int i = 0; i < n; ++i) {
-			__builtin_prefetch(result.get() + i*m, 1, 0);
-            for (int idx1 = m1_row_ptr[i]; idx1 < m1_row_ptr[i + 1]; ++idx1) {
-                int k_idx = m1_col_idx[idx1];
-                float val1 = m1_values[idx1];
-				// std::cerr<<" "<<i<<" "<<k_idx<<"\n";
-
-                for (int idx2 = m2_row_ptr[k_idx]; idx2 < m2_row_ptr[k_idx + 1]; ++idx2) {
-                    int j = m2_col_idx[idx2];
-                    float val2 = m2_values[idx2];
-					// std::cerr<<i<<" "<<j<<" reached\n";
-
-                    // #pragma omp atomic
-                    result.get()[i * m + j] += val1 * val2;
+        // Custom bitset implementation for sparse matrix operations
+        const int bits_per_word = 64;
+        const int words_needed_for_k = (k + bits_per_word - 1) / bits_per_word;
+        
+        // Allocate memory for bitsets
+        std::vector<std::vector<uint64_t>> m1_rows_bitsets(n, std::vector<uint64_t>(words_needed_for_k, 0));
+        std::vector<std::vector<uint64_t>> m2_cols_bitsets(m, std::vector<uint64_t>(words_needed_for_k, 0));
+        
+        // Build bitsets for each row of m1 (which elements are non-zero)
+        #pragma omp parallel for schedule(dynamic)
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < k; j++) {
+                if (m1_data[i * k + j] != 0.0f) {
+                    m1_rows_bitsets[i][j / bits_per_word] |= (1ULL << (j % bits_per_word));
                 }
             }
         }
-
+        
+        // Build bitsets for each column of m2 (which elements are non-zero)
+        #pragma omp parallel for schedule(dynamic)
+        for (int j = 0; j < m; j++) {
+            for (int i = 0; i < k; i++) {
+                if (m2_data[i * m + j] != 0.0f) {
+                    m2_cols_bitsets[j][i / bits_per_word] |= (1ULL << (i % bits_per_word));
+                }
+            }
+        }
+        
+        // Allocate memory for the result
+        std::vector<float> result(n * m, 0.0f);
+        
+        // Compute the sparse matrix multiplication
+        #pragma omp parallel for schedule(dynamic)
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < m; j++) {
+                float sum = 0.0f;
+                
+                // For each word in the bitsets
+                for (int w = 0; w < words_needed_for_k; w++) {
+                    // Find indices where both matrices have non-zero elements using AND
+                    uint64_t common_indices = m1_rows_bitsets[i][w] & m2_cols_bitsets[j][w];
+                    
+                    // If we have potential non-zeros to process
+                    while (common_indices) {
+                        // Find position of least significant bit
+                        int pos = __builtin_ctzll(common_indices);
+                        int idx = w * bits_per_word + pos;
+                        
+                        if (idx < k) {
+                            sum += m1_data[i * k + idx] * m2_data[idx * m + j];
+                        }
+                        
+                        // Clear the least significant bit
+                        common_indices &= (common_indices - 1);
+                    }
+                }
+                
+                result[i * m + j] = sum;
+            }
+        }
+        
         // Write result matrix to file
-        sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
+        sol_fs.write(reinterpret_cast<const char*>(result.data()), sizeof(float) * n * m);
         sol_fs.close();
-
+        
         return sol_path;
     }
 };
