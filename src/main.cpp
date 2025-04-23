@@ -78,7 +78,7 @@ namespace solution {
 
         close(m1_fd);
         close(m2_fd);
-        close(result_fd);
+        // close(result_fd);
         STOP_TIMER(file_reading);
 
         // Convert m1 to CSR format
@@ -150,13 +150,14 @@ namespace solution {
         STOP_TIMER(spmm_computation);
 
         // Write result matrix to file
-        START_TIMER(file_writing);
-        sol_fs.write(reinterpret_cast<const char*>(result_data), sizeof(float) * n * m);
-        sol_fs.close();
-        STOP_TIMER(file_writing);
+        // START_TIMER(file_writing);
+        // sol_fs.write(reinterpret_cast<const char*>(result_data), sizeof(float) * n * m);
+        // sol_fs.close();
+        // STOP_TIMER(file_writing);
 
         // Ensure result_data is unmapped after use
         munmap(result_data, sizeof(float) * n * m);
+        close(result_fd);
 
         STOP_TIMER(total_computation);
         return sol_path;
