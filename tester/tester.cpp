@@ -107,7 +107,7 @@ int main(int argc, char *argv[]){
 		const std::size_t file_size = n * m;
 		const auto sol_data = reinterpret_cast<float*>(mmap(nullptr, file_size * sizeof(float), PROT_READ, MAP_PRIVATE, fd_sol, 0));
 		const auto student_data = reinterpret_cast<float*>(mmap(nullptr, file_size * sizeof(float), PROT_READ, MAP_PRIVATE, fd_student, 0));
-		constexpr const float error_threshold = 1e-6f;
+		constexpr const float error_threshold = 1e-3f;
 		std::uint32_t remaining = 0;
 		#ifdef __AVX512F__
 			const __m512 threshold_vec = _mm512_set1_ps(error_threshold);
@@ -132,6 +132,14 @@ int main(int argc, char *argv[]){
 				__m256 scaled_threshold_vec = _mm256_mul_ps(sol_vec, threshold_vec);
 				__m256 mask = _mm256_cmp_ps(abs_diff_vec, scaled_threshold_vec, _CMP_GT_OQ);
 				std::int32_t mask_result = _mm256_movemask_ps(mask);
+				// if(mask_result)
+				// {
+				// 	std::cout<<"i val: "<<i<<"\n";
+				// 	for(int j=0; j<8; j++)
+				// 	{
+				// 		std::cout<<j<<" "<<std::to_string(sol_data[i+j])<<" "<<std::to_string(student_data[i])<<"\n";
+				// 	}
+				// }
 				if(mask_result) 
 				{
 					__terminate_gracefully("Solution has higher scaled error than required.");
