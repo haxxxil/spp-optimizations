@@ -42,7 +42,7 @@ namespace solution {
 
         // Read m1 and m2 in row-major format
         START_TIMER(file_reading);
-        // Use mmap for faster file reading
+        // Use mmap for faster file reading and directly access mapped memory
         int m1_fd = open(m1_path.c_str(), O_RDONLY);
         int m2_fd = open(m2_path.c_str(), O_RDONLY);
 
@@ -51,29 +51,34 @@ namespace solution {
             exit(EXIT_FAILURE);
         }
 
-        void* m1_map = mmap(nullptr, sizeof(float) * n * k, PROT_READ, MAP_PRIVATE, m1_fd, 0);
-        void* m2_map = mmap(nullptr, sizeof(float) * k * m, PROT_READ, MAP_PRIVATE, m2_fd, 0);
+        float* m1_data = (float*)mmap(nullptr, sizeof(float) * n * k, PROT_READ, MAP_PRIVATE, m1_fd, 0);
+        float* m2_data = (float*)mmap(nullptr, sizeof(float) * k * m, PROT_READ, MAP_PRIVATE, m2_fd, 0);
 
-        if (m1_map == MAP_FAILED || m2_map == MAP_FAILED) {
+        if (m1_data == MAP_FAILED || m2_data == MAP_FAILED) {
             perror("Error mapping file");
             exit(EXIT_FAILURE);
         }
 
-        float* m1_data = (float*)malloc(sizeof(float) * n * k);
-        float* m2_data = (float*)malloc(sizeof(float) * k * m);
-
-        if (!m1_data || !m2_data) {
-            perror("Error allocating memory");
+        int result_fd = open(sol_path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0666);
+        if (result_fd == -1) {
+            perror("Error opening result file");
             exit(EXIT_FAILURE);
         }
 
-        memcpy(m1_data, m1_map, sizeof(float) * n * k);
-        memcpy(m2_data, m2_map, sizeof(float) * k * m);
+        if (ftruncate(result_fd, sizeof(float) * n * m) == -1) {
+            perror("Error resizing result file");
+            exit(EXIT_FAILURE);
+        }
 
-        munmap(m1_map, sizeof(float) * n * k);
-        munmap(m2_map, sizeof(float) * k * m);
+        float* result_data = (float*)mmap(nullptr, sizeof(float) * n * m, PROT_READ | PROT_WRITE, MAP_SHARED, result_fd, 0);
+        if (result_data == MAP_FAILED) {
+            perror("Error mapping result file");
+            exit(EXIT_FAILURE);
+        }
+
         close(m1_fd);
         close(m2_fd);
+        close(result_fd);
         STOP_TIMER(file_reading);
 
         // Convert m1 to CSR format
@@ -112,14 +117,12 @@ namespace solution {
 
         // Allocate result matrix
         START_TIMER(allocation_and_init);
-        float* result_data = (float*)_mm_malloc(n * m * sizeof(float), 64);
-        auto result = std::unique_ptr<float, void(*)(void*)>(result_data, _mm_free);
 
         // Initialize result matrix to zero
         #pragma omp parallel for collapse(2)
         for (int i = 0; i < n; ++i) {
             for (int j = 0; j < m; ++j) {
-                result.get()[i * m + j] = 0.0f;
+                result_data[i * m + j] = 0.0f;
             }
         }
         STOP_TIMER(allocation_and_init);
@@ -128,7 +131,7 @@ namespace solution {
         START_TIMER(spmm_computation);
         #pragma omp parallel for
         for (int i = 0; i < n; ++i) {
-			__builtin_prefetch(result.get() + i*m, 1, 0);
+			__builtin_prefetch(result_data + i*m, 1, 0);
             for (int idx1 = m1_row_ptr[i]; idx1 < m1_row_ptr[i + 1]; ++idx1) {
                 int k_idx = m1_col_idx[idx1];
                 float val1 = m1_values[idx1];
@@ -140,7 +143,7 @@ namespace solution {
 					// std::cerr<<i<<" "<<j<<" reached\n";
 
                     // #pragma omp atomic
-                    result.get()[i * m + j] += val1 * val2;
+                    result_data[i * m + j] += val1 * val2;
                 }
             }
         }
@@ -148,9 +151,12 @@ namespace solution {
 
         // Write result matrix to file
         START_TIMER(file_writing);
-        sol_fs.write(reinterpret_cast<const char*>(result.get()), sizeof(float) * n * m);
+        sol_fs.write(reinterpret_cast<const char*>(result_data), sizeof(float) * n * m);
         sol_fs.close();
         STOP_TIMER(file_writing);
+
+        // Ensure result_data is unmapped after use
+        munmap(result_data, sizeof(float) * n * m);
 
         STOP_TIMER(total_computation);
         return sol_path;
