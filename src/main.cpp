@@ -26,6 +26,7 @@ namespace solution {
         m2_fs.close();
 
         // Convert m1 to CSR format
+		auto start = std::chrono::high_resolution_clock::now();
         std::vector<int> m1_row_ptr(n + 1, 0), m1_col_idx;
         std::vector<float> m1_values;
         for (int i = 0; i < n; ++i) {
@@ -54,6 +55,9 @@ namespace solution {
             }
             m2_row_ptr[i + 1] = m2_col_idx.size();
         }
+		auto stop = std::chrono::high_resolution_clock::now();
+		auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start);
+		std::cout<<"Format time: "<<duration.count()<<"\n";
 
         // Allocate result matrix
         float* result_data = (float*)_mm_malloc(n * m * sizeof(float), 64);
