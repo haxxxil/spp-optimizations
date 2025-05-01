@@ -205,8 +205,8 @@ namespace solution {
         END_WALL_TIMER(htod);
         
         // Launch kernel configuration
-        const int bx = 4;
-        const int by = 32; // Typical block size for matrix operations
+        const int bx = 1;
+        const int by = 256; // Typical block size for matrix operations
         dim3 Db(bx, by);  // Thread block dimensions
         dim3 Dg((m + bx - 1) / bx, (n + by - 1) / by);  // Grid dimensions
         size_t Ns = 0;  // No shared memory
