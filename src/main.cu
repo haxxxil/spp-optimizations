@@ -289,7 +289,7 @@ namespace solution {
         PRINT_TIMING_RESULT("Memory mapping time: ", mmap_time);
         PRINT_TIMING_RESULT("GPU memory allocation time: ", malloc_time);
         PRINT_TIMING_RESULT("Host to device transfer time: ", htod_time);
-        PRINT_TIMING_RESULT("Kernel execution time: ", kernel_time);
+        PRINT_TIMING_RESULT("Kernel time: ", kernel_time);
         PRINT_TIMING_RESULT("Device to host transfer time: ", dtoh_time);
         PRINT_TIMING_RESULT("Cleanup time: ", cleanup_time);
         
@@ -297,7 +297,7 @@ namespace solution {
         PRINT_WALL_TIMING("Wall-clock memory mapping time: ", wall_mmap_time);
         PRINT_WALL_TIMING("Wall-clock GPU memory allocation time: ", wall_malloc_time);
         PRINT_WALL_TIMING("Wall-clock host to device transfer time: ", wall_htod_time);
-        PRINT_WALL_TIMING("Wall-clock kernel execution time: ", wall_kernel_time);
+        PRINT_WALL_TIMING("Wall-clock kernel time: ", wall_kernel_time);
         PRINT_WALL_TIMING("Wall-clock device to host transfer time: ", wall_dtoh_time);
         PRINT_WALL_TIMING("Wall-clock cleanup time: ", wall_cleanup_time);
         PRINT_WALL_TIMING("Wall-clock file writing time: ", wall_filewrite_time);
