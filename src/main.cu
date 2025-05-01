@@ -77,8 +77,8 @@
 __global__ void matmulKernel(const float* A, const float* B, float* C, 
                             int n, int k, int m) {
     // Calculate global thread indices
-    int row = blockIdx.x * blockDim.x + threadIdx.x;
-    int col = blockIdx.y * blockDim.y + threadIdx.y;
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
     
     // Check if within bounds
     if (row < n && col < m) {
