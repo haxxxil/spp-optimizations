@@ -12,7 +12,7 @@
 #include <chrono>      // For wall-clock timing
 
 // Master macro to control timing output
-#define ENABLE_TIMING 0
+#define ENABLE_TIMING 1
 
 // Timing macros
 #if ENABLE_TIMING
