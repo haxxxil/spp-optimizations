@@ -285,7 +285,7 @@ namespace solution {
         GET_WALL_TIMING(filewrite, wall_filewrite_time);
         
         // Print timing information if enabled
-        PRINT_TIMING_RESULT("Total execution time: ", total_time);
+        PRINT_TIMING_RESULT("CUDA Total time: ", total_time);
         PRINT_TIMING_RESULT("Memory mapping time: ", mmap_time);
         PRINT_TIMING_RESULT("GPU memory allocation time: ", malloc_time);
         PRINT_TIMING_RESULT("Host to device transfer time: ", htod_time);
@@ -293,7 +293,7 @@ namespace solution {
         PRINT_TIMING_RESULT("Device to host transfer time: ", dtoh_time);
         PRINT_TIMING_RESULT("Cleanup time: ", cleanup_time);
         
-        PRINT_WALL_TIMING("Wall-clock total execution time: ", wall_total_time);
+        PRINT_WALL_TIMING("Wall-clock total time: ", wall_total_time);
         PRINT_WALL_TIMING("Wall-clock memory mapping time: ", wall_mmap_time);
         PRINT_WALL_TIMING("Wall-clock GPU memory allocation time: ", wall_malloc_time);
         PRINT_WALL_TIMING("Wall-clock host to device transfer time: ", wall_htod_time);
