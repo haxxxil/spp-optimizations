@@ -5,6 +5,10 @@
 #include <filesystem>
 #include <string>
 #include <cuda_runtime.h>
+#include <sys/mman.h>  // For mmap
+#include <sys/stat.h>  // For file stats
+#include <fcntl.h>     // For file opening
+#include <unistd.h>    // For close
 
 
 // Simple matrix multiplication kernel
@@ -31,13 +35,53 @@ namespace solution {
         std::string sol_path = std::filesystem::temp_directory_path() / "solution.dat";
         std::ofstream sol_file(sol_path, std::ios::binary);
         
-        // Load input matrices
-        auto h_A = std::make_unique<float[]>(n*k);
-        auto h_B = std::make_unique<float[]>(k*m);
+        // Output matrix memory allocation
         auto h_C = std::make_unique<float[]>(n*m);
         
-        std::ifstream(m1_path).read(reinterpret_cast<char*>(h_A.get()), sizeof(float)*n*k);
-        std::ifstream(m2_path).read(reinterpret_cast<char*>(h_B.get()), sizeof(float)*k*m);
+        // Memory map input matrices
+        // Open the first matrix file
+        int fd_A = open(m1_path.c_str(), O_RDONLY);
+        if (fd_A == -1) {
+            std::cerr << "Error opening first matrix file" << std::endl;
+            return "";
+        }
+        
+        // Get file size for A
+        struct stat statbuf_A;
+        fstat(fd_A, &statbuf_A);
+        size_t filesize_A = statbuf_A.st_size;
+        
+        // Map file A into memory
+        float* h_A = (float*)mmap(NULL, filesize_A, PROT_READ, MAP_PRIVATE, fd_A, 0);
+        if (h_A == MAP_FAILED) {
+            std::cerr << "Error mapping first matrix file" << std::endl;
+            close(fd_A);
+            return "";
+        }
+        
+        // Open the second matrix file
+        int fd_B = open(m2_path.c_str(), O_RDONLY);
+        if (fd_B == -1) {
+            std::cerr << "Error opening second matrix file" << std::endl;
+            munmap(h_A, filesize_A);
+            close(fd_A);
+            return "";
+        }
+        
+        // Get file size for B
+        struct stat statbuf_B;
+        fstat(fd_B, &statbuf_B);
+        size_t filesize_B = statbuf_B.st_size;
+        
+        // Map file B into memory
+        float* h_B = (float*)mmap(NULL, filesize_B, PROT_READ, MAP_PRIVATE, fd_B, 0);
+        if (h_B == MAP_FAILED) {
+            std::cerr << "Error mapping second matrix file" << std::endl;
+            munmap(h_A, filesize_A);
+            close(fd_A);
+            close(fd_B);
+            return "";
+        }
         
         // GPU memory pointers
         float *d_A, *d_B, *d_C;
@@ -48,8 +92,8 @@ namespace solution {
         cudaMalloc(&d_C, sizeof(float) * n * m);
         
         // Copy data to GPU
-        cudaMemcpy(d_A, h_A.get(), sizeof(float) * n * k, cudaMemcpyHostToDevice);
-        cudaMemcpy(d_B, h_B.get(), sizeof(float) * k * m, cudaMemcpyHostToDevice);
+        cudaMemcpy(d_A, h_A, sizeof(float) * n * k, cudaMemcpyHostToDevice);
+        cudaMemcpy(d_B, h_B, sizeof(float) * k * m, cudaMemcpyHostToDevice);
         
         // Launch kernel (basic configuration)
         const int BLOCK_SIZE = 16; // Typical block size for matrix operations
@@ -67,6 +111,12 @@ namespace solution {
         cudaFree(d_A);
         cudaFree(d_B);
         cudaFree(d_C);
+        
+        // Unmap files and close file descriptors
+        munmap(h_A, filesize_A);
+        munmap(h_B, filesize_B);
+        close(fd_A);
+        close(fd_B);
         
         // Save result
         sol_file.write(reinterpret_cast<const char*>(h_C.get()), sizeof(float)*n*m);
