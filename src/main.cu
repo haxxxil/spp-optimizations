@@ -10,6 +10,41 @@
 #include <fcntl.h>     // For file opening
 #include <unistd.h>    // For close
 
+// Master macro to control timing output
+#define ENABLE_TIMING 1
+
+// Timing macros
+#if ENABLE_TIMING
+    #define DECLARE_TIMING_EVENTS(name) \
+        cudaEvent_t start_##name, end_##name; \
+        cudaEventCreate(&start_##name); \
+        cudaEventCreate(&end_##name);
+
+    #define START_TIMING(name) \
+        cudaEventRecord(start_##name);
+
+    #define END_TIMING(name) \
+        cudaEventRecord(end_##name); \
+        cudaEventSynchronize(end_##name);
+
+    #define GET_TIMING(name, var) \
+        float var = 0.0f; \
+        cudaEventElapsedTime(&var, start_##name, end_##name);
+
+    #define PRINT_TIMING_RESULT(msg, time) \
+        std::cout << msg << time << " ms" << std::endl;
+        
+    #define DESTROY_TIMING_EVENTS(name) \
+        cudaEventDestroy(start_##name); \
+        cudaEventDestroy(end_##name);
+#else
+    #define DECLARE_TIMING_EVENTS(name)
+    #define START_TIMING(name)
+    #define END_TIMING(name)
+    #define GET_TIMING(name, var) float var = 0.0f;
+    #define PRINT_TIMING_RESULT(msg, time)
+    #define DESTROY_TIMING_EVENTS(name)
+#endif
 
 // Simple matrix multiplication kernel
 __global__ void matmulKernel(const float* A, const float* B, float* C, 
@@ -31,12 +66,27 @@ __global__ void matmulKernel(const float* A, const float* B, float* C,
 namespace solution {
     std::string compute(const std::string &m1_path, const std::string &m2_path, 
                        int n, int k, int m) {
+        // Create CUDA events for timing
+        DECLARE_TIMING_EVENTS(total);
+        DECLARE_TIMING_EVENTS(mmap);
+        DECLARE_TIMING_EVENTS(malloc);
+        DECLARE_TIMING_EVENTS(htod);
+        DECLARE_TIMING_EVENTS(kernel);
+        DECLARE_TIMING_EVENTS(dtoh);
+        DECLARE_TIMING_EVENTS(cleanup);
+        
+        // Start timing total execution
+        START_TIMING(total);
+        
         // Create output file
         std::string sol_path = std::filesystem::temp_directory_path() / "solution.dat";
         std::ofstream sol_file(sol_path, std::ios::binary);
         
         // Output matrix memory allocation
         auto h_C = std::make_unique<float[]>(n*m);
+        
+        // Start timing memory mapping
+        START_TIMING(mmap);
         
         // Memory map input matrices
         // Open the first matrix file
@@ -83,29 +133,60 @@ namespace solution {
             return "";
         }
         
+        // End timing memory mapping
+        END_TIMING(mmap);
+        
         // GPU memory pointers
         float *d_A, *d_B, *d_C;
+        
+        // Start timing GPU memory allocation
+        START_TIMING(malloc);
         
         // Allocate GPU memory
         cudaMalloc(&d_A, sizeof(float) * n * k);
         cudaMalloc(&d_B, sizeof(float) * k * m);
         cudaMalloc(&d_C, sizeof(float) * n * m);
         
+        // End timing GPU memory allocation
+        END_TIMING(malloc);
+        
+        // Start timing host to device transfer
+        START_TIMING(htod);
+        
         // Copy data to GPU
         cudaMemcpy(d_A, h_A, sizeof(float) * n * k, cudaMemcpyHostToDevice);
         cudaMemcpy(d_B, h_B, sizeof(float) * k * m, cudaMemcpyHostToDevice);
         
-        // Launch kernel (basic configuration)
+        // End timing host to device transfer
+        END_TIMING(htod);
+        
+        // Launch kernel configuration
         const int BLOCK_SIZE = 16; // Typical block size for matrix operations
         dim3 Db(BLOCK_SIZE, BLOCK_SIZE);  // Thread block dimensions
         dim3 Dg((m + BLOCK_SIZE - 1) / BLOCK_SIZE, (n + BLOCK_SIZE - 1) / BLOCK_SIZE);  // Grid dimensions
         size_t Ns = 0;  // No shared memory
         cudaStream_t S = 0;  // Default stream
         
+        // Start timing kernel execution
+        START_TIMING(kernel);
+        
+        // Launch kernel
         matmulKernel<<< Dg, Db, Ns, S >>>(d_A, d_B, d_C, n, k, m);
+        
+        // End timing kernel execution
+        END_TIMING(kernel);
+        
+        // Start timing device to host transfer
+        START_TIMING(dtoh);
         
         // Copy result back
         cudaMemcpy(h_C.get(), d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost);
+        
+        // End timing device to host transfer
+        END_TIMING(dtoh);
+        
+        // Start timing cleanup
+        START_TIMING(cleanup);
         
         // GPU Cleanup
         cudaFree(d_A);
@@ -118,8 +199,41 @@ namespace solution {
         close(fd_A);
         close(fd_B);
         
+        // End timing cleanup
+        END_TIMING(cleanup);
+        
         // Save result
         sol_file.write(reinterpret_cast<const char*>(h_C.get()), sizeof(float)*n*m);
+        
+        // End timing total execution
+        END_TIMING(total);
+        
+        // Calculate elapsed times
+        GET_TIMING(total, total_time);
+        GET_TIMING(mmap, mmap_time);
+        GET_TIMING(malloc, malloc_time);
+        GET_TIMING(htod, htod_time);
+        GET_TIMING(kernel, kernel_time);
+        GET_TIMING(dtoh, dtoh_time);
+        GET_TIMING(cleanup, cleanup_time);
+        
+        // Print timing information if enabled
+        PRINT_TIMING_RESULT("Total execution time: ", total_time);
+        PRINT_TIMING_RESULT("Memory mapping time: ", mmap_time);
+        PRINT_TIMING_RESULT("GPU memory allocation time: ", malloc_time);
+        PRINT_TIMING_RESULT("Host to device transfer time: ", htod_time);
+        PRINT_TIMING_RESULT("Kernel execution time: ", kernel_time);
+        PRINT_TIMING_RESULT("Device to host transfer time: ", dtoh_time);
+        PRINT_TIMING_RESULT("Cleanup time: ", cleanup_time);
+        
+        // Destroy all events
+        DESTROY_TIMING_EVENTS(total);
+        DESTROY_TIMING_EVENTS(mmap);
+        DESTROY_TIMING_EVENTS(malloc);
+        DESTROY_TIMING_EVENTS(htod);
+        DESTROY_TIMING_EVENTS(kernel);
+        DESTROY_TIMING_EVENTS(dtoh);
+        DESTROY_TIMING_EVENTS(cleanup);
         
         return sol_path;
     }
