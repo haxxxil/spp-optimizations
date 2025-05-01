@@ -12,7 +12,7 @@
 #include <chrono>      // For wall-clock timing
 
 // Master macro to control timing output
-#define ENABLE_TIMING 0
+#define ENABLE_TIMING 1
 
 // Timing macros
 #if ENABLE_TIMING
@@ -116,12 +116,38 @@ namespace solution {
         START_TIMING(total);
         START_WALL_TIMER(total);
         
-        // Create output file
+        // Create output file path
         std::string sol_path = std::filesystem::temp_directory_path() / "solution.dat";
-        std::ofstream sol_file(sol_path, std::ios::binary);
+        size_t output_size = sizeof(float) * n * m;
         
-        // Output matrix memory allocation
-        auto h_C = std::make_unique<float[]>(n*m);
+        // Create and resize output file
+        int fd_C = open(sol_path.c_str(), O_RDWR | O_CREAT | O_TRUNC, (mode_t)0666);
+        if (fd_C == -1) {
+            std::cerr << "Error opening output file" << std::endl;
+            return "";
+        }
+        
+        // Resize the file to fit the output matrix
+        if (lseek(fd_C, output_size - 1, SEEK_SET) == -1) {
+            std::cerr << "Error setting output file size" << std::endl;
+            close(fd_C);
+            return "";
+        }
+        
+        // Write a single byte at the end to actually resize the file
+        if (write(fd_C, "", 1) != 1) {
+            std::cerr << "Error writing to output file" << std::endl;
+            close(fd_C);
+            return "";
+        }
+        
+        // Memory map the output file
+        float* h_C = (float*)mmap(NULL, output_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd_C, 0);
+        if (h_C == MAP_FAILED) {
+            std::cerr << "Error mapping output file" << std::endl;
+            close(fd_C);
+            return "";
+        }
         
         // Start timing memory mapping
         START_TIMING(mmap);
@@ -227,7 +253,7 @@ namespace solution {
         START_WALL_TIMER(dtoh);
         
         // Copy result back
-        cudaMemcpy(h_C.get(), d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost);
+        cudaMemcpy(h_C, d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost);
         
         // End timing device to host transfer
         END_TIMING(dtoh);
@@ -255,9 +281,16 @@ namespace solution {
         // Start timing file write operation
         START_WALL_TIMER(filewrite);
         
-        // Save result
-        sol_file.write(reinterpret_cast<const char*>(h_C.get()), sizeof(float)*n*m);
-        sol_file.close(); // Explicitly close the file to ensure writing is complete
+        // Force synchronization to disk (msync) instead of writing
+        if (msync(h_C, output_size, MS_SYNC) != 0) {
+            std::cerr << "Error synchronizing output file to disk" << std::endl;
+        }
+        
+        // Unmap and close the output file
+        if (munmap(h_C, output_size) != 0) {
+            std::cerr << "Error unmapping output file" << std::endl;
+        }
+        close(fd_C);
         
         // End timing file write operation
         END_WALL_TIMER(filewrite);
