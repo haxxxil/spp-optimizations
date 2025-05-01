@@ -120,8 +120,17 @@ namespace solution {
         std::string sol_path = std::filesystem::temp_directory_path() / "solution.dat";
         std::ofstream sol_file(sol_path, std::ios::binary);
         
-        // Output matrix memory allocation
-        auto h_C = std::make_unique<float[]>(n*m);
+        // Output matrix memory allocation using aligned malloc
+        float* h_C = nullptr;
+        const size_t alignment = 64; // 64-byte alignment (suitable for AVX-512)
+        #ifdef _WIN32
+            h_C = (float*)_aligned_malloc(sizeof(float) * n * m, alignment);
+        #else
+            if (posix_memalign((void**)&h_C, alignment, sizeof(float) * n * m) != 0) {
+                std::cerr << "Error allocating aligned memory" << std::endl;
+                return "";
+            }
+        #endif
         
         // Start timing memory mapping
         START_TIMING(mmap);
@@ -228,7 +237,7 @@ namespace solution {
         START_WALL_TIMER(dtoh);
         
         // Copy result back
-        cudaMemcpy(h_C.get(), d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost);
+        cudaMemcpy(h_C, d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost);
         
         // End timing device to host transfer
         END_TIMING(dtoh);
@@ -257,9 +266,15 @@ namespace solution {
         START_WALL_TIMER(filewrite);
         
         // Save result
-        sol_file.write(reinterpret_cast<const char*>(h_C.get()), sizeof(float)*n*m);
+        sol_file.write(reinterpret_cast<const char*>(h_C), sizeof(float)*n*m);
         sol_file.close(); // Explicitly close the file to ensure writing is complete
-        
+
+        // Free the aligned memory
+        #ifdef _WIN32
+            _aligned_free(h_C);
+        #else
+            free(h_C);
+        #endif
         // End timing file write operation
         END_WALL_TIMER(filewrite);
         
@@ -302,6 +317,8 @@ namespace solution {
         PRINT_WALL_TIMING("Wall-clock device to host transfer time: ", wall_dtoh_time);
         PRINT_WALL_TIMING("Wall-clock cleanup time: ", wall_cleanup_time);
         PRINT_WALL_TIMING("Wall-clock file writing time: ", wall_filewrite_time);
+        
+        
         
         // Destroy all events
         DESTROY_TIMING_EVENTS(total);
