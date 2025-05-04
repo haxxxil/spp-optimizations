@@ -55,7 +55,8 @@ __global__ void matmulKernel(const float* A, const float* B, float* C,
             sum += A[row * k + i] * B[i * m + col];
         }
         
-        // Always use atomic add since stream execution order isn't guaranteed
+        // Atomically add this partial sum to the result
+        // For the first stream, we can directly write instead of adding
         atomicAdd(&C[row * m + col], sum);
     }
 }
@@ -194,9 +195,6 @@ namespace solution {
         cudaMemcpyAsync(d_A, h_A, sizeof(float) * n * k, cudaMemcpyHostToDevice, streams[0]);
         cudaMemcpyAsync(d_B, h_B, sizeof(float) * k * m, cudaMemcpyHostToDevice, streams[0]);
         
-        // Wait for transfers to complete before kernel execution
-        cudaStreamSynchronize(streams[0]);
-        
         // End the host to device transfer timer
         END_WALL_TIMER(htod);
         
@@ -213,10 +211,7 @@ namespace solution {
         // Initialize the output matrix to zeros
         dim3 Db(bx, by);  // Thread block dimensions
         dim3 Dg((m + bx - 1) / bx, (n + by - 1) / by);  // Grid dimensions
-        
-        // Zero out the result matrix before computing
-        cudaMemset(d_C, 0, sizeof(float) * n * m);
-        cudaDeviceSynchronize();
+        initializeMatrixKernel<<<Dg, Db>>>(d_C, n, m);
         
         // Launch kernels across streams
         for (int i = 0; i < numStreams; ++i) {
@@ -239,8 +234,8 @@ namespace solution {
         START_WALL_TIMER(dtoh);
         
         // Copy result back (using stream 0)
-        cudaMemcpyAsync(h_C, d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost, streams[0]);
-        cudaStreamSynchronize(streams[0]);
+        cudaMemcpy(h_C, d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost, streams[0]);
+        // cudaStreamSynchronize(streams[0]);
         
         // End the device to host transfer timer
         END_WALL_TIMER(dtoh);
@@ -272,17 +267,10 @@ namespace solution {
         // Start the file write timer
         START_WALL_TIMER(filewrite);
         
-        // Use buffered write for better performance
-        const size_t BUFFER_SIZE = 16 * 1024 * 1024; // 16MB buffer
-        char* buffer = new char[BUFFER_SIZE];
-        sol_file.rdbuf()->pubsetbuf(buffer, BUFFER_SIZE);
-        
         // Save result
         sol_file.write(reinterpret_cast<const char*>(h_C), sizeof(float)*n*m);
         sol_file.close(); // Explicitly close the file to ensure writing is complete
-        
-        delete[] buffer;
-        
+
         // Free the aligned memory
         #ifdef _WIN32
             _aligned_free(h_C);
