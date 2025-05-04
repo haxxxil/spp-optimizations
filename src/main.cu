@@ -157,7 +157,7 @@ namespace solution {
         START_WALL_TIMER(malloc);
         
         // Configure number of streams (can be changed to 4 or 8 later)
-        const int numStreams = 16;
+        const int numStreams = 4;
 
         // Create CUDA streams
         START_WALL_TIMER(streamCreation);
