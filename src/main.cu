@@ -40,9 +40,9 @@
     #define PRINT_WALL_TIMING(msg, time)
 #endif
 
-// Simple matrix multiplication kernel
+// Simple matrix multiplication kernel for partial computations
 __global__ void matmulKernel(const float* A, const float* B, float* C, 
-                            int n, int k, int m) {
+                            int n, int k, int m, int kStart, int kEnd) {
     // Calculate global thread indices
     int row = blockIdx.y * blockDim.y + threadIdx.y;
     int col = blockIdx.x * blockDim.x + threadIdx.x;
@@ -50,10 +50,24 @@ __global__ void matmulKernel(const float* A, const float* B, float* C,
     // Check if within bounds
     if (row < n && col < m) {
         float sum = 0.0f;
-        for (int i = 0; i < k; ++i) {
+        // Only process the assigned portion of k dimension
+        for (int i = kStart; i < kEnd; ++i) {
             sum += A[row * k + i] * B[i * m + col];
         }
-        C[row * m + col] = sum;
+        
+        // Atomically add this partial sum to the result
+        // For the first stream, we can directly write instead of adding
+        atomicAdd(&C[row * m + col], sum);
+    }
+}
+
+// Kernel to initialize the output matrix to zeros
+__global__ void initializeMatrixKernel(float* C, int n, int m) {
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    
+    if (row < n && col < m) {
+        C[row * m + col] = 0.0f;
     }
 }
 
@@ -69,6 +83,7 @@ namespace solution {
         DECLARE_WALL_TIMER(dtoh);
         DECLARE_WALL_TIMER(cleanup);
         DECLARE_WALL_TIMER(filewrite);
+        DECLARE_WALL_TIMER(streamCreation);
         
         // Start timing the total execution
         START_WALL_TIMER(total);
@@ -89,7 +104,6 @@ namespace solution {
         
         // Start the memory mapping timer
         START_WALL_TIMER(mmap);
-
         
         // Memory map input matrices
         // Open the first matrix file
@@ -141,17 +155,25 @@ namespace solution {
         
         // Start the malloc timer
         START_WALL_TIMER(malloc);
+        
+        // Configure number of streams (can be changed to 4 or 8 later)
+        const int numStreams = 2;
 
+        // Create CUDA streams
+        START_WALL_TIMER(streamCreation);
+        cudaStream_t streams[numStreams];
+        for (int i = 0; i < numStreams; ++i) {
+            cudaStreamCreate(&streams[i]);
+        }
+        END_WALL_TIMER(streamCreation);
         
         // GPU memory pointers
         float *d_A, *d_B, *d_C;
         
         // Allocate GPU memory
-        cudaMalloc(&d_A, sizeof(float) * (n * k + k * m + n * m));
-        d_B = d_A + n * k;
-        d_C = d_B + m * k;  // Offset for B
-        // cudaMalloc(&d_B, sizeof(float) * k * m);
-        // cudaMalloc(&d_C, sizeof(float) * n * m);
+        cudaMalloc(&d_A, sizeof(float) * n * k);
+        cudaMalloc(&d_B, sizeof(float) * k * m);
+        cudaMalloc(&d_C, sizeof(float) * n * m);
         
         // CPU result buffer allocation
         #ifdef _WIN32
@@ -169,27 +191,41 @@ namespace solution {
         // Start the host to device transfer timer
         START_WALL_TIMER(htod);
         
-        // Copy data to GPU
-        cudaMemcpy(d_A, h_A, sizeof(float) * n * k, cudaMemcpyHostToDevice);
-        cudaMemcpy(d_B, h_B, sizeof(float) * k * m, cudaMemcpyHostToDevice);
+        // Copy data to GPU (using stream 0 for transfers)
+        cudaMemcpyAsync(d_A, h_A, sizeof(float) * n * k, cudaMemcpyHostToDevice, streams[0]);
+        cudaMemcpyAsync(d_B, h_B, sizeof(float) * k * m, cudaMemcpyHostToDevice, streams[0]);
         
         // End the host to device transfer timer
         END_WALL_TIMER(htod);
         
-        // Launch kernel configuration
-        const int bx = 16;
-        const int by = 16; // Typical block size for matrix operations
-        dim3 Db(bx, by);  // Thread block dimensions
-        dim3 Dg((m + bx - 1) / bx, (n + by - 1) / by);  // Grid dimensions
-        size_t Ns = 0;  // No shared memory
-        cudaStream_t S = 0;  // Default stream
-        
         // Start the kernel execution timer
         START_WALL_TIMER(kernel);
         
-        // Launch kernel
-        matmulKernel<<< Dg, Db, Ns, S >>>(d_A, d_B, d_C, n, k, m);
-        cudaDeviceSynchronize(); // Make sure the kernel is done before timing
+        // Launch kernel configuration
+        const int bx = 16;
+        const int by = 16; // Typical block size for matrix operations
+        
+        // Calculate the portion of k dimension each stream will process
+        int kPerStream = k / numStreams;
+        
+        // Initialize the output matrix to zeros
+        dim3 Db(bx, by);  // Thread block dimensions
+        dim3 Dg((m + bx - 1) / bx, (n + by - 1) / by);  // Grid dimensions
+        initializeMatrixKernel<<<Dg, Db>>>(d_C, n, m);
+        
+        // Launch kernels across streams
+        for (int i = 0; i < numStreams; ++i) {
+            int kStart = i * kPerStream;
+            int kEnd = (i == numStreams - 1) ? k : (i + 1) * kPerStream; // Ensure last stream handles any remainder
+            
+            // Launch kernel on this stream
+            matmulKernel<<<Dg, Db, 0, streams[i]>>>(d_A, d_B, d_C, n, k, m, kStart, kEnd);
+        }
+        
+        // Synchronize all streams to ensure kernels are completed
+        for (int i = 0; i < numStreams; ++i) {
+            cudaStreamSynchronize(streams[i]);
+        }
         
         // End the kernel execution timer
         END_WALL_TIMER(kernel);
@@ -197,14 +233,20 @@ namespace solution {
         // Start the device to host transfer timer
         START_WALL_TIMER(dtoh);
         
-        // Copy result back
-        cudaMemcpy(h_C, d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost);
+        // Copy result back (using stream 0)
+        cudaMemcpyAsync(h_C, d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost, streams[0]);
+        cudaStreamSynchronize(streams[0]);
         
         // End the device to host transfer timer
         END_WALL_TIMER(dtoh);
         
         // Start the cleanup timer
         START_WALL_TIMER(cleanup);
+        
+        // Destroy streams
+        for (int i = 0; i < numStreams; ++i) {
+            cudaStreamDestroy(streams[i]);
+        }
         
         // GPU Cleanup
         cudaFree(d_A);
@@ -250,11 +292,14 @@ namespace solution {
         GET_WALL_TIMING(dtoh, dtoh_time);
         GET_WALL_TIMING(cleanup, cleanup_time);
         GET_WALL_TIMING(filewrite, filewrite_time);
+        GET_WALL_TIMING(streamCreation, streamCreation_time);
         
         // Print all timing results
         std::cout << "=== Performance Timings ===" << std::endl;
+        std::cout << "Using " << numStreams << " CUDA streams" << std::endl;
         PRINT_WALL_TIMING("Total execution time:     ", total_time);
         PRINT_WALL_TIMING("CUDA initialization time: ", cudaInit_time);
+        PRINT_WALL_TIMING("Stream creation time:     ", streamCreation_time);
         PRINT_WALL_TIMING("Memory mapping time:      ", mmap_time);
         PRINT_WALL_TIMING("Memory allocation time:   ", malloc_time);
         PRINT_WALL_TIMING("Host to device copy time: ", htod_time);
