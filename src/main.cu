@@ -93,6 +93,7 @@ __global__ void matmulKernel(const float* A, const float* B, float* C,
 namespace solution {
     std::string compute(const std::string &m1_path, const std::string &m2_path, 
                        int n, int k, int m) {
+        auto start = std::chrono::high_resolution_clock::now();
         // Create CUDA events for timing
         DECLARE_TIMING_EVENTS(total);
         DECLARE_TIMING_EVENTS(mmap);
@@ -328,6 +329,10 @@ namespace solution {
         DESTROY_TIMING_EVENTS(kernel);
         DESTROY_TIMING_EVENTS(dtoh);
         DESTROY_TIMING_EVENTS(cleanup);
+
+        auto end = std::chrono::high_resolution_clock::now();
+        auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+        std::cout << "Total time taken: " << duration << " ms" << std::endl;
         
         return sol_path;
     }
