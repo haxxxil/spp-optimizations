@@ -258,8 +258,6 @@ namespace solution {
         munmap(h_B, filesize_B);
         close(fd_A);
         close(fd_B);
-
-        cudaDeviceSynchronize(); // Ensure all operations are complete before cleanup
         
         // End the cleanup timer
         END_WALL_TIMER(cleanup);
