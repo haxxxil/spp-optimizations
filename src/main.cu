@@ -41,8 +41,8 @@
         cudaEventDestroy(end_##name);
         
     // Wall-clock timing macros
-    #define DECLARE_WALL_TIMER(name) \
-        std::chrono::high_resolution_clock::time_point wall_start_##name, wall_end_##name;
+    #define DECLARE_WALL_TIMER(name) 
+        // std::chrono::high_resolution_clock::time_point wall_start_##name, wall_end_##name;
         
     #define START_WALL_TIMER(name) \
         wall_start_##name = std::chrono::high_resolution_clock::now();
@@ -51,8 +51,7 @@
         wall_end_##name = std::chrono::high_resolution_clock::now();
         
     #define GET_WALL_TIMING(name, var) \
-        float var = std::chrono::duration<float, std::milli>( \
-            wall_end_##name - wall_start_##name).count();
+        auto var = std::chrono::duration_cast<std::chrono::milliseconds>(wall_end_##name - wall_start_##name).count();
             
     #define PRINT_WALL_TIMING(msg, time) \
         std::cout << msg << time << " ms" << std::endl;
