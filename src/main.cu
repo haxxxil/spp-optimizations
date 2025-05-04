@@ -83,6 +83,8 @@ namespace solution {
         
         // Start the memory mapping timer
         START_WALL_TIMER(mmap);
+
+        cudaFree(0); // Reset GPU memory allocator to avoid fragmentation
         
         // Memory map input matrices
         // Open the first matrix file
@@ -134,6 +136,7 @@ namespace solution {
         
         // Start the malloc timer
         START_WALL_TIMER(malloc);
+
         
         // GPU memory pointers
         float *d_A, *d_B, *d_C;
