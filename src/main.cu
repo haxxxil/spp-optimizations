@@ -45,10 +45,10 @@
         // std::chrono::high_resolution_clock::time_point wall_start_##name, wall_end_##name;
         
     #define START_WALL_TIMER(name) \
-        wall_start_##name = std::chrono::high_resolution_clock::now();
+        auto wall_start_##name = std::chrono::high_resolution_clock::now();
         
     #define END_WALL_TIMER(name) \
-        wall_end_##name = std::chrono::high_resolution_clock::now();
+        auto wall_end_##name = std::chrono::high_resolution_clock::now();
         
     #define GET_WALL_TIMING(name, var) \
         auto var = std::chrono::duration_cast<std::chrono::milliseconds>(wall_end_##name - wall_start_##name).count();
