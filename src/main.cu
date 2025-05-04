@@ -234,8 +234,8 @@ namespace solution {
         START_WALL_TIMER(dtoh);
         
         // Copy result back (using stream 0)
-        cudaMemcpyAsync(h_C, d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost, streams[0]);
-        cudaStreamSynchronize(streams[0]);
+        cudaMemcpy(h_C, d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost, streams[0]);
+        // cudaStreamSynchronize(streams[0]);
         
         // End the device to host transfer timer
         END_WALL_TIMER(dtoh);
