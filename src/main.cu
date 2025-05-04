@@ -94,6 +94,7 @@ namespace solution {
                        int n, int k, int m) {
         auto start = std::chrono::high_resolution_clock::now();
         
+        START_WALL_TIMER(tt);
         // Create output file
         std::string sol_path = std::filesystem::temp_directory_path() / "solution.dat";
         std::ofstream sol_file(sol_path, std::ios::binary);
@@ -205,6 +206,10 @@ namespace solution {
         #else
             free(h_C);
         #endif
+
+        END_WALL_TIMER(tt);
+        GET_WALL_TIMING(tt, wall_time);
+        PRINT_WALL_TIMING("Wall time: ", wall_time);
 
         auto end = std::chrono::high_resolution_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
