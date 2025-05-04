@@ -76,6 +76,7 @@ namespace solution {
         DECLARE_WALL_TIMER(cudaInit);
         START_WALL_TIMER(cudaInit);
         cudaFree(0); // Reset GPU memory allocator to avoid fragmentation
+        cudaDeviceSynchronize(); // Ensure all previous operations are complete
         END_WALL_TIMER(cudaInit);
         
         // Create output file
