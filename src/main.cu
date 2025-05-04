@@ -72,6 +72,11 @@ namespace solution {
         
         // Start timing the total execution
         START_WALL_TIMER(total);
+
+        DECLARE_WALL_TIMER(cudaInit);
+        START_WALL_TIMER(cudaInit);
+        cudaFree(0); // Reset GPU memory allocator to avoid fragmentation
+        END_WALL_TIMER(cudaInit);
         
         // Create output file
         std::string sol_path = std::filesystem::temp_directory_path() / "solution.dat";
@@ -84,7 +89,6 @@ namespace solution {
         // Start the memory mapping timer
         START_WALL_TIMER(mmap);
 
-        cudaFree(0); // Reset GPU memory allocator to avoid fragmentation
         
         // Memory map input matrices
         // Open the first matrix file
@@ -236,6 +240,7 @@ namespace solution {
         END_WALL_TIMER(total);
         
         // Get and print all timing results
+        GET_WALL_TIMING(cudaInit, cudaInit_time);
         GET_WALL_TIMING(total, total_time);
         GET_WALL_TIMING(mmap, mmap_time);
         GET_WALL_TIMING(malloc, malloc_time);
@@ -248,6 +253,7 @@ namespace solution {
         // Print all timing results
         std::cout << "=== Performance Timings ===" << std::endl;
         PRINT_WALL_TIMING("Total execution time:     ", total_time);
+        PRINT_WALL_TIMING("CUDA initialization time: ", cudaInit_time);
         PRINT_WALL_TIMING("Memory mapping time:      ", mmap_time);
         PRINT_WALL_TIMING("Memory allocation time:   ", malloc_time);
         PRINT_WALL_TIMING("Host to device copy time: ", htod_time);
