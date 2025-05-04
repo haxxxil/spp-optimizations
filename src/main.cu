@@ -139,9 +139,11 @@ namespace solution {
         float *d_A, *d_B, *d_C;
         
         // Allocate GPU memory
-        cudaMalloc(&d_A, sizeof(float) * n * k);
-        cudaMalloc(&d_B, sizeof(float) * k * m);
-        cudaMalloc(&d_C, sizeof(float) * n * m);
+        cudaMalloc(&d_A, sizeof(float) * (n * k + k * m + n * m));
+        d_b = d_A + n * k;
+        d_C = d_b + m * k;  // Offset for B
+        // cudaMalloc(&d_B, sizeof(float) * k * m);
+        // cudaMalloc(&d_C, sizeof(float) * n * m);
         
         // CPU result buffer allocation
         #ifdef _WIN32
