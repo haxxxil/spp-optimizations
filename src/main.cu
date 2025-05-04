@@ -16,39 +16,15 @@
 
 // Timing macros
 #if ENABLE_TIMING
-    // CUDA event timing macros
-    #define DECLARE_TIMING_EVENTS(name) \
-        cudaEvent_t start_##name, end_##name; \
-        cudaEventCreate(&start_##name); \
-        cudaEventCreate(&end_##name);
-
-    #define START_TIMING(name) \
-        cudaEventRecord(start_##name);
-
-    #define END_TIMING(name) \
-        cudaEventRecord(end_##name); \
-        cudaEventSynchronize(end_##name);
-
-    #define GET_TIMING(name, var) \
-        float var = 0.0f; \
-        cudaEventElapsedTime(&var, start_##name, end_##name);
-
-    #define PRINT_TIMING_RESULT(msg, time) \
-        std::cout << msg << time << " ms" << std::endl;
-        
-    #define DESTROY_TIMING_EVENTS(name) \
-        cudaEventDestroy(start_##name); \
-        cudaEventDestroy(end_##name);
-        
     // Wall-clock timing macros
-    #define DECLARE_WALL_TIMER(name) 
-        // std::chrono::high_resolution_clock::time_point wall_start_##name, wall_end_##name;
+    #define DECLARE_WALL_TIMER(name) \
+        std::chrono::high_resolution_clock::time_point wall_start_##name, wall_end_##name;
         
     #define START_WALL_TIMER(name) \
-        auto wall_start_##name = std::chrono::high_resolution_clock::now();
+        wall_start_##name = std::chrono::high_resolution_clock::now();
         
     #define END_WALL_TIMER(name) \
-        auto wall_end_##name = std::chrono::high_resolution_clock::now();
+        wall_end_##name = std::chrono::high_resolution_clock::now();
         
     #define GET_WALL_TIMING(name, var) \
         auto var = std::chrono::duration_cast<std::chrono::milliseconds>(wall_end_##name - wall_start_##name).count();
@@ -56,14 +32,6 @@
     #define PRINT_WALL_TIMING(msg, time) \
         std::cout << msg << time << " ms" << std::endl;
 #else
-    // Empty CUDA event timing macros
-    #define DECLARE_TIMING_EVENTS(name)
-    #define START_TIMING(name)
-    #define END_TIMING(name)
-    #define GET_TIMING(name, var) float var = 0.0f;
-    #define PRINT_TIMING_RESULT(msg, time)
-    #define DESTROY_TIMING_EVENTS(name)
-    
     // Empty wall-clock timing macros
     #define DECLARE_WALL_TIMER(name)
     #define START_WALL_TIMER(name)
@@ -92,9 +60,19 @@ __global__ void matmulKernel(const float* A, const float* B, float* C,
 namespace solution {
     std::string compute(const std::string &m1_path, const std::string &m2_path, 
                        int n, int k, int m) {
-        auto start = std::chrono::high_resolution_clock::now();
+        // Declare all wall timers
+        DECLARE_WALL_TIMER(total);
+        DECLARE_WALL_TIMER(mmap);
+        DECLARE_WALL_TIMER(malloc);
+        DECLARE_WALL_TIMER(htod);
+        DECLARE_WALL_TIMER(kernel);
+        DECLARE_WALL_TIMER(dtoh);
+        DECLARE_WALL_TIMER(cleanup);
+        DECLARE_WALL_TIMER(filewrite);
         
-        START_WALL_TIMER(tt);
+        // Start timing the total execution
+        START_WALL_TIMER(total);
+        
         // Create output file
         std::string sol_path = std::filesystem::temp_directory_path() / "solution.dat";
         std::ofstream sol_file(sol_path, std::ios::binary);
@@ -102,15 +80,9 @@ namespace solution {
         // Output matrix memory allocation using aligned malloc
         float* h_C = nullptr;
         const size_t alignment = 64; // 64-byte alignment (suitable for AVX-512)
-        #ifdef _WIN32
-            h_C = (float*)_aligned_malloc(sizeof(float) * n * m, alignment);
-        #else
-            if (posix_memalign((void**)&h_C, alignment, sizeof(float) * n * m) != 0) {
-                std::cerr << "Error allocating aligned memory" << std::endl;
-                return "";
-            }
-        #endif
         
+        // Start the memory mapping timer
+        START_WALL_TIMER(mmap);
         
         // Memory map input matrices
         // Open the first matrix file
@@ -157,6 +129,12 @@ namespace solution {
             return "";
         }
         
+        // End the memory mapping timer
+        END_WALL_TIMER(mmap);
+        
+        // Start the malloc timer
+        START_WALL_TIMER(malloc);
+        
         // GPU memory pointers
         float *d_A, *d_B, *d_C;
         
@@ -165,11 +143,28 @@ namespace solution {
         cudaMalloc(&d_B, sizeof(float) * k * m);
         cudaMalloc(&d_C, sizeof(float) * n * m);
         
+        // CPU result buffer allocation
+        #ifdef _WIN32
+            h_C = (float*)_aligned_malloc(sizeof(float) * n * m, alignment);
+        #else
+            if (posix_memalign((void**)&h_C, alignment, sizeof(float) * n * m) != 0) {
+                std::cerr << "Error allocating aligned memory" << std::endl;
+                return "";
+            }
+        #endif
+        
+        // End the malloc timer
+        END_WALL_TIMER(malloc);
+        
+        // Start the host to device transfer timer
+        START_WALL_TIMER(htod);
         
         // Copy data to GPU
         cudaMemcpy(d_A, h_A, sizeof(float) * n * k, cudaMemcpyHostToDevice);
         cudaMemcpy(d_B, h_B, sizeof(float) * k * m, cudaMemcpyHostToDevice);
         
+        // End the host to device transfer timer
+        END_WALL_TIMER(htod);
         
         // Launch kernel configuration
         const int bx = 16;
@@ -179,11 +174,27 @@ namespace solution {
         size_t Ns = 0;  // No shared memory
         cudaStream_t S = 0;  // Default stream
         
+        // Start the kernel execution timer
+        START_WALL_TIMER(kernel);
+        
         // Launch kernel
         matmulKernel<<< Dg, Db, Ns, S >>>(d_A, d_B, d_C, n, k, m);
+        cudaDeviceSynchronize(); // Make sure the kernel is done before timing
+        
+        // End the kernel execution timer
+        END_WALL_TIMER(kernel);
+        
+        // Start the device to host transfer timer
+        START_WALL_TIMER(dtoh);
         
         // Copy result back
         cudaMemcpy(h_C, d_C, sizeof(float) * n * m, cudaMemcpyDeviceToHost);
+        
+        // End the device to host transfer timer
+        END_WALL_TIMER(dtoh);
+        
+        // Start the cleanup timer
+        START_WALL_TIMER(cleanup);
         
         // GPU Cleanup
         cudaFree(d_A);
@@ -196,6 +207,12 @@ namespace solution {
         close(fd_A);
         close(fd_B);
         
+        // End the cleanup timer
+        END_WALL_TIMER(cleanup);
+        
+        // Start the file write timer
+        START_WALL_TIMER(filewrite);
+        
         // Save result
         sol_file.write(reinterpret_cast<const char*>(h_C), sizeof(float)*n*m);
         sol_file.close(); // Explicitly close the file to ensure writing is complete
@@ -206,14 +223,33 @@ namespace solution {
         #else
             free(h_C);
         #endif
-
-        END_WALL_TIMER(tt);
-        GET_WALL_TIMING(tt, wall_time);
-        PRINT_WALL_TIMING("Wall time: ", wall_time);
-
-        auto end = std::chrono::high_resolution_clock::now();
-        auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-        std::cout << "Total time taken: " << duration << " ms" << std::endl;
+        
+        // End the file write timer
+        END_WALL_TIMER(filewrite);
+        
+        // End timing the total execution
+        END_WALL_TIMER(total);
+        
+        // Get and print all timing results
+        GET_WALL_TIMING(total, total_time);
+        GET_WALL_TIMING(mmap, mmap_time);
+        GET_WALL_TIMING(malloc, malloc_time);
+        GET_WALL_TIMING(htod, htod_time);
+        GET_WALL_TIMING(kernel, kernel_time);
+        GET_WALL_TIMING(dtoh, dtoh_time);
+        GET_WALL_TIMING(cleanup, cleanup_time);
+        GET_WALL_TIMING(filewrite, filewrite_time);
+        
+        // Print all timing results
+        std::cout << "=== Performance Timings ===" << std::endl;
+        PRINT_WALL_TIMING("Total execution time:     ", total_time);
+        PRINT_WALL_TIMING("Memory mapping time:      ", mmap_time);
+        PRINT_WALL_TIMING("Memory allocation time:   ", malloc_time);
+        PRINT_WALL_TIMING("Host to device copy time: ", htod_time);
+        PRINT_WALL_TIMING("Kernel execution time:    ", kernel_time);
+        PRINT_WALL_TIMING("Device to host copy time: ", dtoh_time);
+        PRINT_WALL_TIMING("Cleanup time:             ", cleanup_time);
+        PRINT_WALL_TIMING("File write time:          ", filewrite_time);
         
         return sol_path;
     }
