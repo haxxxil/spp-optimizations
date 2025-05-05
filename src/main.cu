@@ -8,7 +8,17 @@
 
 
 __global__ void computeHistogramKernel(const int* input, int* histogram, int N, int B) {
-    // implementation of histogram computation
+    // Calculate global thread index
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    
+    // Stride pattern to handle cases where N > total number of threads
+    for (int i = tid; i < N; i += blockDim.x * gridDim.x) {
+        // Ensure value is within bounds before incrementing
+        int value = input[i];
+        if (value >= 0 && value < B) {
+            atomicAdd(&histogram[value], 1);
+        }
+    }
 }
 
 namespace solution {
@@ -28,16 +38,28 @@ namespace solution {
         
         // Allocate device memory
         int *d_input, *d_histogram;
+        cudaMalloc((void**)&d_input, sizeof(int) * N);
+        cudaMalloc((void**)&d_histogram, sizeof(int) * B);
         
         // Copy data to device
+        cudaMemcpy(d_input, input_data.get(), sizeof(int) * N, cudaMemcpyHostToDevice);
+        cudaMemset(d_histogram, 0, sizeof(int) * B);
         
         // Launch kernel
+        // Choose appropriate grid and block dimensions
+        int threadsPerBlock = 256;
+        int blocksPerGrid = (N + threadsPerBlock - 1) / threadsPerBlock;
+        // Limit the number of blocks if needed
+        if (blocksPerGrid > 65535) blocksPerGrid = 65535;
         
-        computeHistogramKernel<<< Dg, Db, Ns, S >>>(d_input, d_histogram, N, B);
+        computeHistogramKernel<<<blocksPerGrid, threadsPerBlock>>>(d_input, d_histogram, N, B);
         
         // Copy result back to host
+        cudaMemcpy(histogram.get(), d_histogram, sizeof(int) * B, cudaMemcpyDeviceToHost);
         
         // Cleanup
+        cudaFree(d_input);
+        cudaFree(d_histogram);
         
         // Write output
         sol_fs.write(reinterpret_cast<const char*>(histogram.get()), sizeof(int) * B);
