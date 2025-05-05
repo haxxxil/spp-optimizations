@@ -8,5 +8,11 @@ project(
     LANGUAGES CXX)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/lib) # Set libs dir to /build/lib
 
+# Find OpenMP package
+find_package(OpenMP REQUIRED)
+if(OpenMP_FOUND)
+    message(STATUS "OpenMP found")
+endif()
+
 add_subdirectory(src)
 add_subdirectory(tester)
