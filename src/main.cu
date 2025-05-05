@@ -51,8 +51,8 @@ __global__ void matmulKernel(const float* A, const float* B, float* C,
     const int TILE_WIDTH = blockDim.x;
     
     // Shared memory tiles for A and B matrices
-    __shared__ float sharedA[16][16];
-    __shared__ float sharedB[16][16];
+    __shared__ float sharedA[32][32];
+    __shared__ float sharedB[32][32];
     
     float sum = 0.0f;
     
@@ -218,8 +218,8 @@ namespace solution {
         END_WALL_TIMER(htod);
         
         // Launch kernel configuration
-        const int bx = 16;
-        const int by = 16; // Typical block size for matrix operations
+        const int bx = 32;
+        const int by = 32; // Using 32x32 block size to match shared memory tiles
         dim3 Db(bx, by);  // Thread block dimensions
         dim3 Dg((m + bx - 1) / bx, (n + by - 1) / by);  // Grid dimensions
         size_t Ns = 0;  // No shared memory
