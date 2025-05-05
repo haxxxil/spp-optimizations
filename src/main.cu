@@ -47,12 +47,53 @@ __global__ void matmulKernel(const float* A, const float* B, float* C,
     int row = blockIdx.y * blockDim.y + threadIdx.y;
     int col = blockIdx.x * blockDim.x + threadIdx.x;
     
-    // Check if within bounds
-    if (row < n && col < m) {
-        float sum = 0.0f;
-        for (int i = 0; i < k; ++i) {
-            sum += A[row * k + i] * B[i * m + col];
+    // Block size for tiling (same as thread block dimensions)
+    const int TILE_WIDTH = blockDim.x;
+    
+    // Shared memory tiles for A and B matrices
+    __shared__ float sharedA[16][16];
+    __shared__ float sharedB[16][16];
+    
+    float sum = 0.0f;
+    
+    // Loop over tiles
+    for (int tile = 0; tile < (k + TILE_WIDTH - 1) / TILE_WIDTH; ++tile) {
+        // Load data into shared memory
+        int tileRowA = row;
+        int tileColA = tile * TILE_WIDTH + threadIdx.x;
+        
+        int tileRowB = tile * TILE_WIDTH + threadIdx.y;
+        int tileColB = col;
+        
+        // Collaborative loading with bound checking
+        if (tileRowA < n && tileColA < k) {
+            sharedA[threadIdx.y][threadIdx.x] = A[tileRowA * k + tileColA];
+        } else {
+            sharedA[threadIdx.y][threadIdx.x] = 0.0f;
         }
+        
+        if (tileRowB < k && tileColB < m) {
+            sharedB[threadIdx.y][threadIdx.x] = B[tileRowB * m + tileColB];
+        } else {
+            sharedB[threadIdx.y][threadIdx.x] = 0.0f;
+        }
+        
+        // Ensure all threads have loaded their data
+        __syncthreads();
+        
+        // Compute partial sum for this tile
+        for (int i = 0; i < TILE_WIDTH; ++i) {
+            if (tile * TILE_WIDTH + i < k) { // Ensure we don't go beyond matrix bounds
+                sum += sharedA[threadIdx.y][i] * sharedB[i][threadIdx.x];
+            }
+        }
+        
+        // Ensure all threads are done using shared memory before next iteration
+        __syncthreads();
+    }
+    
+    // Write result to global memory
+    if (row < n && col < m) {
         C[row * m + col] = sum;
     }
 }
