@@ -40,61 +40,52 @@
     #define PRINT_WALL_TIMING(msg, time)
 #endif
 
-// Matrix multiplication kernel using column-row partial sum strategy
+// Matrix multiplication kernel using column-row partial sums with shared memory
 __global__ void matmulKernel(const float* A, const float* B, float* C, 
                             int n, int k, int m) {
     // Calculate global thread indices
     int row = blockIdx.y * blockDim.y + threadIdx.y;
     int col = blockIdx.x * blockDim.x + threadIdx.x;
     
-    // Block size for tiling
-    const int TILE_WIDTH = 32;
+    // Thread indices within the block
+    int tx = threadIdx.x;
+    int ty = threadIdx.y;
     
-    // Shared memory for one column of A and one row of B
-    __shared__ float sharedACol[TILE_WIDTH];
-    __shared__ float sharedBRow[TILE_WIDTH];
+    // Shared memory arrays for storing partial products
+    // Each thread computes one element of C using partial sums
+    __shared__ float As[32][32];
+    __shared__ float Bs[32][32];
     
     float sum = 0.0f;
     
-    // Compute the matrix multiplication by iterating over k dimension
-    // Processing TILE_WIDTH elements at a time
-    for (int t = 0; t < (k + TILE_WIDTH - 1) / TILE_WIDTH; ++t) {
-        // Load a column from A and a row from B in parallel into shared memory
-        for (int i = threadIdx.y * blockDim.x + threadIdx.x; 
-             i < TILE_WIDTH; 
-             i += blockDim.x * blockDim.y) {
-            
-            // Index into current tile
-            int kIndex = t * TILE_WIDTH + i;
-            
-            // Load column element from A
-            if (row < n && kIndex < k) {
-                sharedACol[i] = A[row * k + kIndex]; // A[row, kIndex]
-            } else {
-                sharedACol[i] = 0.0f;
-            }
-            
-            // Load row element from B
-            if (kIndex < k && col < m) {
-                sharedBRow[i] = B[kIndex * m + col]; // B[kIndex, col]
-            } else {
-                sharedBRow[i] = 0.0f;
-            }
+    // Loop through the tiles of A and B
+    for (int tile = 0; tile < (k + 31) / 32; ++tile) {
+        // Load a tile of A and B into shared memory
+        if (row < n && tile * 32 + tx < k) {
+            As[ty][tx] = A[row * k + (tile * 32 + tx)];
+        } else {
+            As[ty][tx] = 0.0f;
         }
         
-        // Synchronize to ensure all threads have loaded their data
+        if (col < m && tile * 32 + ty < k) {
+            Bs[ty][tx] = B[(tile * 32 + ty) * m + col];
+        } else {
+            Bs[ty][tx] = 0.0f;
+        }
+        
+        // Synchronize to make sure the matrices are loaded
         __syncthreads();
         
-        // Each thread computes partial products for the current tile
-        for (int i = 0; i < TILE_WIDTH && (t * TILE_WIDTH + i) < k; ++i) {
-            sum += sharedACol[i] * sharedBRow[i];
+        // Compute the partial sum for this tile
+        for (int i = 0; i < 32 && tile * 32 + i < k; ++i) {
+            sum += As[ty][i] * Bs[i][tx];
         }
         
         // Synchronize before loading the next tile
         __syncthreads();
     }
     
-    // Write result to global memory
+    // Write the result to C
     if (row < n && col < m) {
         C[row * m + col] = sum;
     }
