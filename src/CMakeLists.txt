@@ -16,4 +16,4 @@ cuda_add_library(studentlib main.cu)
 target_include_directories(studentlib PUBLIC ${CMAKE_SOURCE_DIR}/include)
 
 # Set additional compiler flags for host code
-target_compile_options(studentlib PRIVATE -Ofast -march=native)
+target_compile_options(studentlib PRIVATE -O3 -march=native)
