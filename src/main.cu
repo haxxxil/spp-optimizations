@@ -113,8 +113,9 @@ namespace solution {
         cudaDeviceSynchronize(); // Ensure all previous operations are complete
         END_WALL_TIMER(cudaInit);
         
-        // Create output file path
+        // Create output file
         std::string sol_path = std::filesystem::temp_directory_path() / "solution.dat";
+        std::ofstream sol_file(sol_path, std::ios::binary);
         
         // Output matrix memory allocation using aligned malloc
         float* h_C = nullptr;
@@ -122,6 +123,7 @@ namespace solution {
         
         // Start the memory mapping timer
         START_WALL_TIMER(mmap);
+
         
         // Memory map input matrices
         // Open the first matrix file
@@ -173,6 +175,7 @@ namespace solution {
         
         // Start the malloc timer
         START_WALL_TIMER(malloc);
+
         
         // GPU memory pointers
         float *d_A, *d_B, *d_C;
@@ -239,8 +242,8 @@ namespace solution {
         
         // GPU Cleanup
         cudaFree(d_A);
-        // cudaFree(d_B); // No need since it's part of d_A allocation
-        // cudaFree(d_C); // No need since it's part of d_A allocation
+        cudaFree(d_B);
+        cudaFree(d_C);
         
         // Unmap files and close file descriptors
         munmap(h_A, filesize_A);
@@ -253,52 +256,10 @@ namespace solution {
         
         // Start the file write timer
         START_WALL_TIMER(filewrite);
-
-        // Calculate output file size
-        size_t output_size = sizeof(float) * n * m;
         
-        // Create output file with memory mapping for writing
-        int fd_out = open(sol_path.c_str(), O_RDWR | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
-        if (fd_out == -1) {
-            std::cerr << "Error creating output file" << std::endl;
-            free(h_C);
-            return "";
-        }
-        
-        // Set the file size
-        if (ftruncate(fd_out, output_size) == -1) {
-            std::cerr << "Error setting output file size" << std::endl;
-            close(fd_out);
-            free(h_C);
-            return "";
-        }
-        
-        // Memory map the output file
-        float* mapped_output = (float*)mmap(NULL, output_size, PROT_WRITE, MAP_SHARED, fd_out, 0);
-        if (mapped_output == MAP_FAILED) {
-            std::cerr << "Error memory mapping output file" << std::endl;
-            close(fd_out);
-            free(h_C);
-            return "";
-        }
-        
-        // Copy data to memory-mapped file
-        #ifdef _OPENMP
-        #pragma omp parallel for
-        #endif
-        for (int i = 0; i < n * m; i++) {
-            mapped_output[i] = h_C[i];
-        }
-        
-        // Ensure data is flushed to disk using madvise for sequential access pattern
-        madvise(mapped_output, output_size, MADV_SEQUENTIAL);
-        
-        // Explicitly flush the memory map to disk
-        msync(mapped_output, output_size, MS_SYNC);
-        
-        // Unmap the output file
-        munmap(mapped_output, output_size);
-        close(fd_out);
+        // Save result
+        sol_file.write(reinterpret_cast<const char*>(h_C), sizeof(float)*n*m);
+        sol_file.close(); // Explicitly close the file to ensure writing is complete
 
         // Free the aligned memory
         #ifdef _WIN32
@@ -327,6 +288,7 @@ namespace solution {
         // Print all timing results
         std::cout << "=== Performance Timings ===" << std::endl;
         PRINT_WALL_TIMING("Total execution time:     ", total_time);
+        PRINT_WALL_TIMING("CUDA initialization time: ", cudaInit_time);
         PRINT_WALL_TIMING("Memory mapping time:      ", mmap_time);
         PRINT_WALL_TIMING("Memory allocation time:   ", malloc_time);
         PRINT_WALL_TIMING("Host to device copy time: ", htod_time);
