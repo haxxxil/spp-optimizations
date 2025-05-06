@@ -22,14 +22,34 @@
 #endif
 
 __global__ void computeHistogramKernel(const int* input, int* histogram, int N, int B) {
-    // Calculate global thread index
-    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    // Allocate shared memory for per-block partial histogram
+    extern __shared__ int partial_histogram[];
     
-    // Each thread processes exactly one element
-    if (tid < N) {
-        int value = input[tid];
+    // Initialize shared memory
+    for (int i = threadIdx.x; i < B; i += blockDim.x) {
+        partial_histogram[i] = 0;
+    }
+    __syncthreads();
+    
+    // Process input data with each thread handling its assigned element
+    const int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    const int stride = blockDim.x * gridDim.x;
+    
+    // Each thread processes elements at tid, tid+stride, tid+2*stride, etc.
+    for (int i = tid; i < N; i += stride) {
+        int value = input[i];
         if (value >= 0 && value < B) {
-            atomicAdd(&histogram[value], 1);
+            atomicAdd(&partial_histogram[value], 1);
+        }
+    }
+    
+    // Wait for all threads in the block to finish
+    __syncthreads();
+    
+    // Merge partial histogram into global histogram
+    for (int i = threadIdx.x; i < B; i += blockDim.x) {
+        if (partial_histogram[i] > 0) {
+            atomicAdd(&histogram[i], partial_histogram[i]);
         }
     }
 }
@@ -69,12 +89,16 @@ namespace solution {
         TIMER_END(h2d_copy);
         
         // Launch kernel
-        // Choose appropriate grid and block dimensions for one-element-per-thread approach
         int threadsPerBlock = 256;
         int blocksPerGrid = (N + threadsPerBlock - 1) / threadsPerBlock;
+        // Limit blocks if needed for hardware constraints
+        if (blocksPerGrid > 1024) blocksPerGrid = 1024;
+        
+        // Allocate shared memory for each block's partial histogram
+        size_t sharedMemSize = B * sizeof(int);
         
         TIMER_START(kernel);
-        computeHistogramKernel<<<blocksPerGrid, threadsPerBlock>>>(d_input, d_histogram, N, B);
+        computeHistogramKernel<<<blocksPerGrid, threadsPerBlock, sharedMemSize>>>(d_input, d_histogram, N, B);
         cudaDeviceSynchronize();  // Make sure kernel execution is done before timing
         TIMER_END(kernel);
         
