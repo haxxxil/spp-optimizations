@@ -130,13 +130,12 @@ namespace solution {
         for (int i = 0; i < B; i++) histogram[i] = 0;
         TIMER_END(host_init);
         
-        // Allocate device memory for histogram only and register host memory for input
+        // Allocate device memory for histogram only and get device pointer to the pinned memory
         TIMER_START(device_alloc);
         int *d_histogram;
         
-        // Get device pointer to the pinned memory - no need to register it again
-        // since we allocated it with cudaHostAllocMapped flag
-        const int* d_input;
+        // Get device pointer to the pinned memory - properly initialized here
+        const int* d_input = nullptr;
         HANDLE_ERROR(cudaHostGetDevicePointer((void**)&d_input, (void*)pinned_input_data, 0));
         
         // Allocate histogram on device (small enough to keep on device)
@@ -168,7 +167,6 @@ namespace solution {
         // Cleanup
         TIMER_START(cleanup);
         cudaFree(d_histogram);
-        HANDLE_ERROR(cudaHostUnregister((void*)pinned_input_data));
         cudaFreeHost(pinned_input_data);
         TIMER_END(cleanup);
         
