@@ -6,6 +6,10 @@
 #include <string>
 #include <cuda_runtime.h>
 #include <chrono>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 // Timing macros
 #define ENABLE_TIMING 1  // Master switch: set to 0 to disable all timing prints
@@ -60,18 +64,45 @@ namespace solution {
         
         std::string sol_path = std::filesystem::temp_directory_path() / "student_histogram.dat";
         std::ofstream sol_fs(sol_path, std::ios::binary);
-        std::ifstream input_fs(input_path, std::ios::binary);
-
+        
         TIMER_START(cuda_init);
         cudaFree(0);  // Initialize CUDA
         TIMER_END(cuda_init);
         
-        // Read input data on host
-        TIMER_START(host_read);
-        const auto input_data = std::make_unique<int[]>(N);
-        input_fs.read(reinterpret_cast<char*>(input_data.get()), sizeof(int) * N);
-        input_fs.close();
-        TIMER_END(host_read);
+        // Memory map the input file
+        TIMER_START(mmap_input);
+        int fd = open(input_path.c_str(), O_RDONLY);
+        if (fd == -1) {
+            std::cerr << "Error opening input file" << std::endl;
+            return "";
+        }
+        
+        // Get file size to verify it matches expected size
+        struct stat sb;
+        if (fstat(fd, &sb) == -1) {
+            std::cerr << "Error getting file stats" << std::endl;
+            close(fd);
+            return "";
+        }
+        
+        // Verify file size
+        size_t expected_size = N * sizeof(int);
+        if (sb.st_size != expected_size) {
+            std::cerr << "File size mismatch: expected " << expected_size 
+                      << " bytes, got " << sb.st_size << " bytes" << std::endl;
+            close(fd);
+            return "";
+        }
+        
+        // Memory map the file
+        const int* input_data = static_cast<const int*>(mmap(nullptr, sb.st_size, 
+                                                           PROT_READ, MAP_PRIVATE, fd, 0));
+        if (input_data == MAP_FAILED) {
+            std::cerr << "Error memory mapping input file" << std::endl;
+            close(fd);
+            return "";
+        }
+        TIMER_END(mmap_input);
         
         // Allocate and initialize histogram on host
         TIMER_START(host_init);
@@ -88,7 +119,7 @@ namespace solution {
         
         // Copy data to device
         TIMER_START(h2d_copy);
-        cudaMemcpy(d_input, input_data.get(), sizeof(int) * N, cudaMemcpyHostToDevice);
+        cudaMemcpy(d_input, input_data, sizeof(int) * N, cudaMemcpyHostToDevice);
         cudaMemset(d_histogram, 0, sizeof(int) * B);
         TIMER_END(h2d_copy);
         
@@ -115,6 +146,8 @@ namespace solution {
         TIMER_START(cleanup);
         cudaFree(d_input);
         cudaFree(d_histogram);
+        munmap((void*)input_data, sb.st_size);
+        close(fd);
         TIMER_END(cleanup);
         
         // Write output
