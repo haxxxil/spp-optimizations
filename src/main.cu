@@ -122,7 +122,31 @@ namespace solution {
         int *d_histogram;
         
         // Register the memory-mapped input data for CUDA use
-        HANDLE_ERROR(cudaHostRegister((void*)input_data, sizeof(int) * N, cudaHostRegisterMapped));
+        HANDLE_ERROR(cudaHostRegister((void*)input_data, sizeof(int) * N, cudaHostRegisterReadOnly));
+        cudaDeviceSynchronize();
+        // Check if the memory is registered
+        cudaPointerAttributes attributes;
+        HANDLE_ERROR(cudaPointerGetAttributes(&attributes, (void*)input_data));
+        if (attributes.memoryType != cudaMemoryTypeHost) {
+            std::cerr << "Error: Memory is not registered" << std::endl;
+            munmap((void*)input_data, sb.st_size);
+            close(fd);
+            return "";
+        }
+        // Check if the memory is mapped
+        if (attributes.isMapped != true) {
+            std::cerr << "Error: Memory is not mapped" << std::endl;
+            munmap((void*)input_data, sb.st_size);
+            close(fd);
+            return "";
+        }
+        // Check if the memory is page-locked
+        if (attributes.isPageable != false) {
+            std::cerr << "Error: Memory is pageable" << std::endl;
+            munmap((void*)input_data, sb.st_size);
+            close(fd);
+            return "";
+        }
         
         // Get device pointer to the registered host memory
         const int* d_input;
