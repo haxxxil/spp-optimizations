@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <cassert>
+#include <cstring>
 
 #define HANDLE_ERROR(x) assert(x == cudaSuccess);
 // Timing macros
@@ -101,14 +102,26 @@ namespace solution {
             return "";
         }
         
+        // First allocate device-accessible pinned memory on host
+        int* pinned_input_data = nullptr;
+        HANDLE_ERROR(cudaHostAlloc((void**)&pinned_input_data, expected_size, cudaHostAllocMapped));
+        
         // Memory map the file
-        const int* input_data = static_cast<const int*>(mmap(nullptr, sb.st_size, 
+        const int* file_data = static_cast<const int*>(mmap(nullptr, sb.st_size, 
                                                            PROT_READ, MAP_PRIVATE, fd, 0));
-        if (input_data == MAP_FAILED) {
+        if (file_data == MAP_FAILED) {
             std::cerr << "Error memory mapping input file" << std::endl;
+            cudaFreeHost(pinned_input_data);
             close(fd);
             return "";
         }
+        
+        // Copy data from file mapping to pinned memory
+        std::memcpy(pinned_input_data, file_data, expected_size);
+        
+        // Unmap the file data since we've copied it to pinned memory
+        munmap((void*)file_data, sb.st_size);
+        close(fd);
         TIMER_END(mmap_input);
         
         // Allocate and initialize histogram on host
@@ -121,36 +134,10 @@ namespace solution {
         TIMER_START(device_alloc);
         int *d_histogram;
         
-        // Register the memory-mapped input data for CUDA use
-        HANDLE_ERROR(cudaHostRegister((void*)input_data, sizeof(int) * N, cudaHostRegisterReadOnly));
-        cudaDeviceSynchronize();
-        // Check if the memory is registered
-        // cudaPointerAttributes attributes;
-        // HANDLE_ERROR(cudaPointerGetAttributes(&attributes, (void*)input_data));
-        // if (attributes.memoryType != cudaMemoryTypeHost) {
-        //     std::cerr << "Error: Memory is not registered" << std::endl;
-        //     munmap((void*)input_data, sb.st_size);
-        //     close(fd);
-        //     return "";
-        // }
-        // // Check if the memory is mapped
-        // if (attributes.isMapped != true) {
-        //     std::cerr << "Error: Memory is not mapped" << std::endl;
-        //     munmap((void*)input_data, sb.st_size);
-        //     close(fd);
-        //     return "";
-        // }
-        // // Check if the memory is page-locked
-        // if (attributes.isPageable != false) {
-        //     std::cerr << "Error: Memory is pageable" << std::endl;
-        //     munmap((void*)input_data, sb.st_size);
-        //     close(fd);
-        //     return "";
-        // }
-        
-        // Get device pointer to the registered host memory
+        // Get device pointer to the pinned memory - no need to register it again
+        // since we allocated it with cudaHostAllocMapped flag
         const int* d_input;
-        HANDLE_ERROR(cudaHostGetDevicePointer((void**)&d_input, (void*)input_data, 0));
+        HANDLE_ERROR(cudaHostGetDevicePointer((void**)&d_input, (void*)pinned_input_data, 0));
         
         // Allocate histogram on device (small enough to keep on device)
         cudaMalloc((void**)&d_histogram, sizeof(int) * B);
@@ -181,9 +168,8 @@ namespace solution {
         // Cleanup
         TIMER_START(cleanup);
         cudaFree(d_histogram);
-        HANDLE_ERROR(cudaHostUnregister((void*)input_data));
-        munmap((void*)input_data, sb.st_size);
-        close(fd);
+        HANDLE_ERROR(cudaHostUnregister((void*)pinned_input_data));
+        cudaFreeHost(pinned_input_data);
         TIMER_END(cleanup);
         
         // Write output
