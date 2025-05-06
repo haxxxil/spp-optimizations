@@ -10,7 +10,6 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
-#include <cstring>  // For std::memcpy
 
 // Timing macros
 #define ENABLE_TIMING 1  // Master switch: set to 0 to disable all timing prints
@@ -70,7 +69,7 @@ namespace solution {
         cudaFree(0);  // Initialize CUDA
         TIMER_END(cuda_init);
         
-        // Memory map the input file - we'll copy from here to page-locked memory
+        // Memory map the input file
         TIMER_START(mmap_input);
         int fd = open(input_path.c_str(), O_RDONLY);
         if (fd == -1) {
@@ -96,36 +95,33 @@ namespace solution {
         }
         
         // Memory map the file
-        const int* mmapped_input = static_cast<const int*>(mmap(nullptr, sb.st_size, 
+        const int* input_data = static_cast<const int*>(mmap(nullptr, sb.st_size, 
                                                            PROT_READ, MAP_PRIVATE, fd, 0));
-        if (mmapped_input == MAP_FAILED) {
+        if (input_data == MAP_FAILED) {
             std::cerr << "Error memory mapping input file" << std::endl;
             close(fd);
             return "";
         }
         TIMER_END(mmap_input);
         
-        // Allocate page-locked host memory for input and histogram
-        TIMER_START(pinned_alloc);
-        int *h_input, *h_histogram;
-        cudaHostAlloc(&h_input, N * sizeof(int), cudaHostAllocMapped);
-        cudaHostAlloc(&h_histogram, B * sizeof(int), cudaHostAllocMapped);
+        // Allocate and initialize histogram on host
+        TIMER_START(host_init);
+        auto histogram = std::make_unique<int[]>(B);
+        for (int i = 0; i < B; i++) histogram[i] = 0;
+        TIMER_END(host_init);
         
-        // Copy from memory mapped file to pinned memory
-        std::memcpy(h_input, mmapped_input, N * sizeof(int));
-        
-        // Initialize histogram
-        for (int i = 0; i < B; i++) {
-            h_histogram[i] = 0;
-        }
-        TIMER_END(pinned_alloc);
-        
-        // Get device pointers to the pinned memory
-        TIMER_START(get_device_ptrs);
+        // Allocate device memory
+        TIMER_START(device_alloc);
         int *d_input, *d_histogram;
-        cudaHostGetDevicePointer(&d_input, h_input, 0);
-        cudaHostGetDevicePointer(&d_histogram, h_histogram, 0);
-        TIMER_END(get_device_ptrs);
+        cudaMalloc((void**)&d_input, sizeof(int) * N);
+        cudaMalloc((void**)&d_histogram, sizeof(int) * B);
+        TIMER_END(device_alloc);
+        
+        // Copy data to device
+        TIMER_START(h2d_copy);
+        cudaMemcpy(d_input, input_data, sizeof(int) * N, cudaMemcpyHostToDevice);
+        cudaMemset(d_histogram, 0, sizeof(int) * B);
+        TIMER_END(h2d_copy);
         
         // Launch kernel
         int threadsPerBlock = 256;
@@ -138,30 +134,25 @@ namespace solution {
         
         TIMER_START(kernel);
         computeHistogramKernel<<<blocksPerGrid, threadsPerBlock, sharedMemSize>>>(d_input, d_histogram, N, B);
-        
-        // Check for kernel errors
-        cudaError_t err = cudaGetLastError();
-        if (err != cudaSuccess) {
-            std::cerr << "Kernel error: " << cudaGetErrorString(err) << std::endl;
-        }
-        
         cudaDeviceSynchronize();  // Make sure kernel execution is done before timing
         TIMER_END(kernel);
         
-        // No need to copy results back since we're using zero-copy memory
-        // The results are already in h_histogram
+        // Copy result back to host
+        TIMER_START(d2h_copy);
+        cudaMemcpy(histogram.get(), d_histogram, sizeof(int) * B, cudaMemcpyDeviceToHost);
+        TIMER_END(d2h_copy);
         
         // Cleanup
         TIMER_START(cleanup);
-        cudaFreeHost(h_input);
-        cudaFreeHost(h_histogram);
-        munmap((void*)mmapped_input, sb.st_size);
+        cudaFree(d_input);
+        cudaFree(d_histogram);
+        munmap((void*)input_data, sb.st_size);
         close(fd);
         TIMER_END(cleanup);
         
         // Write output
         TIMER_START(host_write);
-        sol_fs.write(reinterpret_cast<const char*>(h_histogram), sizeof(int) * B);
+        sol_fs.write(reinterpret_cast<const char*>(histogram.get()), sizeof(int) * B);
         sol_fs.close();
         TIMER_END(host_write);
         
