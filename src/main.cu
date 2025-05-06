@@ -287,12 +287,12 @@ namespace solution {
         
         // Print all timing results
         std::cout << "=== Performance Timings ===" << std::endl;
-        PRINT_WALL_TIMING("Total execution time:     ", total_time);
+        PRINT_WALL_TIMING("Total time:     ", total_time);
         PRINT_WALL_TIMING("CUDA initialization time: ", cudaInit_time);
         PRINT_WALL_TIMING("Memory mapping time:      ", mmap_time);
         PRINT_WALL_TIMING("Memory allocation time:   ", malloc_time);
         PRINT_WALL_TIMING("Host to device copy time: ", htod_time);
-        PRINT_WALL_TIMING("Kernel execution time:    ", kernel_time);
+        PRINT_WALL_TIMING("Kernel time:    ", kernel_time);
         PRINT_WALL_TIMING("Device to host copy time: ", dtoh_time);
         PRINT_WALL_TIMING("Cleanup time:             ", cleanup_time);
         PRINT_WALL_TIMING("File write time:          ", filewrite_time);
