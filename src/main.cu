@@ -25,10 +25,9 @@ __global__ void computeHistogramKernel(const int* input, int* histogram, int N, 
     // Calculate global thread index
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     
-    // Stride pattern to handle cases where N > total number of threads
-    for (int i = tid; i < N; i += blockDim.x * gridDim.x) {
-        // Ensure value is within bounds before incrementing
-        int value = input[i];
+    // Each thread processes exactly one element
+    if (tid < N) {
+        int value = input[tid];
         if (value >= 0 && value < B) {
             atomicAdd(&histogram[value], 1);
         }
@@ -70,11 +69,9 @@ namespace solution {
         TIMER_END(h2d_copy);
         
         // Launch kernel
-        // Choose appropriate grid and block dimensions
+        // Choose appropriate grid and block dimensions for one-element-per-thread approach
         int threadsPerBlock = 256;
         int blocksPerGrid = (N + threadsPerBlock - 1) / threadsPerBlock;
-        // Limit the number of blocks if needed
-        if (blocksPerGrid > 65535) blocksPerGrid = 65535;
         
         TIMER_START(kernel);
         computeHistogramKernel<<<blocksPerGrid, threadsPerBlock>>>(d_input, d_histogram, N, B);
