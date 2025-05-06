@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <cstring>  // For std::memcpy
 
 // Timing macros
 #define ENABLE_TIMING 1  // Master switch: set to 0 to disable all timing prints
