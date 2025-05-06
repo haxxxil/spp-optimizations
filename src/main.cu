@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <cassert>
 
 #define HANDLE_ERROR(x) assert(x == cudaSuccess);
 // Timing macros
