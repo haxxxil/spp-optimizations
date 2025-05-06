@@ -217,52 +217,16 @@ namespace solution {
         dim3 Dg((m + bx - 1) / bx, (n + by - 1) / by);  // Grid dimensions
         size_t Ns = 0;  // No shared memory
         cudaStream_t S = 0;  // Default stream
-
-        // Double buffering setup
-        const int num_streams = 2; // Number of streams for double buffering
-        cudaStream_t streams[num_streams];
-        for (int i = 0; i < num_streams; ++i) {
-            cudaStreamCreate(&streams[i]);
-        }
-
-        // Buffers for double buffering
-        float *d_A_buffers[num_streams], *d_B_buffers[num_streams], *d_C_buffers[num_streams];
-        for (int i = 0; i < num_streams; ++i) {
-            cudaMalloc(&d_A_buffers[i], sizeof(float) * n * k / num_streams);
-            cudaMalloc(&d_B_buffers[i], sizeof(float) * k * m / num_streams);
-            cudaMalloc(&d_C_buffers[i], sizeof(float) * n * m / num_streams);
-        }
-
+        
         // Start the kernel execution timer
         START_WALL_TIMER(kernel);
-
-        for (int i = 0; i < num_streams; ++i) {
-            // Asynchronously copy data to device
-            cudaMemcpyAsync(d_A_buffers[i], h_A + i * (n * k / num_streams), sizeof(float) * n * k / num_streams, cudaMemcpyHostToDevice, streams[i]);
-            cudaMemcpyAsync(d_B_buffers[i], h_B + i * (k * m / num_streams), sizeof(float) * k * m / num_streams, cudaMemcpyHostToDevice, streams[i]);
-
-            // Launch kernel asynchronously
-            matmulKernel<<<Dg, Db, Ns, streams[i]>>>(d_A_buffers[i], d_B_buffers[i], d_C_buffers[i], n / num_streams, k, m);
-
-            // Asynchronously copy results back to host
-            cudaMemcpyAsync(h_C + i * (n * m / num_streams), d_C_buffers[i], sizeof(float) * n * m / num_streams, cudaMemcpyDeviceToHost, streams[i]);
-        }
-
-        // Synchronize all streams
-        for (int i = 0; i < num_streams; ++i) {
-            cudaStreamSynchronize(streams[i]);
-        }
-
+        
+        // Launch kernel
+        matmulKernel<<< Dg, Db, Ns, S >>>(d_A, d_B, d_C, n, k, m);
+        cudaDeviceSynchronize(); // Make sure the kernel is done before timing
+        
         // End the kernel execution timer
         END_WALL_TIMER(kernel);
-
-        // Cleanup streams and buffers
-        for (int i = 0; i < num_streams; ++i) {
-            cudaStreamDestroy(streams[i]);
-            cudaFree(d_A_buffers[i]);
-            cudaFree(d_B_buffers[i]);
-            cudaFree(d_C_buffers[i]);
-        }
         
         // Start the device to host transfer timer
         START_WALL_TIMER(dtoh);
