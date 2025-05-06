@@ -108,23 +108,7 @@ namespace solution {
         std::ofstream sol_fs(sol_path, std::ios::binary);
         
         TIMER_START(cuda_init);
-        CUDA_CHECK(cudaFree(0));  // Initialize CUDA
-        
-        int deviceCount = 0;
-        CUDA_CHECK(cudaGetDeviceCount(&deviceCount));
-        if (deviceCount == 0) {
-            std::cerr << "No CUDA devices found!" << std::endl;
-            exit(1);
-        }
-        
-        cudaDeviceProp deviceProp;
-        CUDA_CHECK(cudaGetDeviceProperties(&deviceProp, 0));
-        if (!deviceProp.canMapHostMemory) {
-            std::cerr << "Device does not support mapping host memory!" << std::endl;
-            exit(1);
-        }
-        
-        CUDA_CHECK(cudaSetDeviceFlags(cudaDeviceMapHost));
+        CUDA_CHECK(cudaFree(0));  // Initialize CUDA context
         TIMER_END(cuda_init);
         
         // Memory map the input file
@@ -152,58 +136,66 @@ namespace solution {
             return "";
         }
         
-        // Memory map the file directly without copying
-        void* mapped_data = mmap(nullptr, sb.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
-        if (mapped_data == MAP_FAILED) {
+        // Allocate pinned memory on host (device-accessible)
+        int* host_pinned_data = nullptr;
+        CUDA_CHECK(cudaHostAlloc((void**)&host_pinned_data, expected_size, cudaHostAllocMapped));
+        
+        // Memory map the file for reading
+        const int* file_data = static_cast<const int*>(mmap(nullptr, sb.st_size, 
+                                                           PROT_READ, MAP_PRIVATE, fd, 0));
+        if (file_data == MAP_FAILED) {
             std::cerr << "Error memory mapping input file" << std::endl;
+            cudaFreeHost(host_pinned_data);
             close(fd);
             return "";
         }
         
-        // Register the memory-mapped input data with CUDA
-        CUDA_CHECK(cudaHostRegister(mapped_data, sb.st_size, cudaHostRegisterMapped));
+        // Copy data from file mapping to pinned memory
+        std::memcpy(host_pinned_data, file_data, expected_size);
         
-        // Get device pointer for the mapped memory
-        int* device_accessible_ptr = nullptr;
-        CUDA_CHECK(cudaHostGetDevicePointer((void**)&device_accessible_ptr, mapped_data, 0));
+        // Unmap the file data since we've copied it to pinned memory
+        munmap((void*)file_data, sb.st_size);
+        close(fd);
         TIMER_END(mmap_input);
         
-        // Allocate device memory for histogram (small enough to keep on device)
+        // Allocate and initialize histogram on host
+        TIMER_START(host_init);
+        auto histogram = std::make_unique<int[]>(B);
+        for (int i = 0; i < B; i++) histogram[i] = 0;
+        TIMER_END(host_init);
+        
+        // Get device pointer to pinned memory and allocate device memory for histogram
         TIMER_START(device_alloc);
         int *d_histogram;
+        const int* d_input = nullptr;
+        
+        // Get device pointer to pinned memory
+        CUDA_CHECK(cudaHostGetDevicePointer((void**)&d_input, (void*)host_pinned_data, 0));
+        
+        // Allocate histogram on device
         CUDA_CHECK(cudaMalloc((void**)&d_histogram, sizeof(int) * B));
         CUDA_CHECK(cudaMemset(d_histogram, 0, sizeof(int) * B));
         TIMER_END(device_alloc);
         
-        // Process the data in chunks
+        // Process the data in chunks to handle large inputs
         TIMER_START(kernel);
-        processDataInChunks(device_accessible_ptr, d_histogram, N, B);
+        processDataInChunks(d_input, d_histogram, N, B);
         TIMER_END(kernel);
-        
-        // Allocate host memory for histogram results
-        TIMER_START(host_init);
-        auto h_histogram = std::make_unique<int[]>(B);
-        std::memset(h_histogram.get(), 0, sizeof(int) * B);
-        TIMER_END(host_init);
         
         // Copy result back to host
         TIMER_START(d2h_copy);
-        CUDA_CHECK(cudaMemcpy(h_histogram.get(), d_histogram, sizeof(int) * B, cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(histogram.get(), d_histogram, sizeof(int) * B, cudaMemcpyDeviceToHost));
         TIMER_END(d2h_copy);
         
         // Cleanup
         TIMER_START(cleanup);
         CUDA_CHECK(cudaFree(d_histogram));
-        CUDA_CHECK(cudaHostUnregister(mapped_data));
-        if (munmap(mapped_data, sb.st_size) == -1) {
-            std::cerr << "Error unmapping memory" << std::endl;
-        }
-        close(fd);
+        CUDA_CHECK(cudaFreeHost(host_pinned_data));
         TIMER_END(cleanup);
         
         // Write output
         TIMER_START(host_write);
-        sol_fs.write(reinterpret_cast<const char*>(h_histogram.get()), sizeof(int) * B);
+        sol_fs.write(reinterpret_cast<const char*>(histogram.get()), sizeof(int) * B);
         sol_fs.close();
         TIMER_END(host_write);
         
