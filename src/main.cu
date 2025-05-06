@@ -106,9 +106,9 @@ namespace solution {
         }
         
         // Memory map the file
-        mmap(input_data.get(), sb.st_size, 
-                PROT_READ, MAP_PRIVATE, fd, 0);
-        if (input_data == MAP_FAILED) {
+        void* mmap_addr = mmap(input_data.get(), sb.st_size, 
+                               PROT_READ, MAP_PRIVATE, fd, 0);
+        if (mmap_addr == MAP_FAILED) {
             std::cerr << "Error memory mapping input file" << std::endl;
             close(fd);
             return "";
@@ -131,7 +131,7 @@ namespace solution {
         // Copy data to device
         TIMER_START(h2d_copy);
         // cudaMemcpy(d_input, input_data, sizeof(int) * N, cudaMemcpyHostToDevice);
-        cudaHostGetDevicePointer((void**)&d_input, input_data.get(), 0)
+        cudaHostGetDevicePointer((void**)&d_input, input_data.get(), 0);
         cudaMemset(d_histogram, 0, sizeof(int) * B);
         TIMER_END(h2d_copy);
         
