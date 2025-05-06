@@ -76,8 +76,15 @@ namespace solution {
 
         TIMER_START(halloc);
         // Allocate host memory for input
-        auto input_data = std::make_unique<int[]>(N);
-        cudaHostRegister(input_data.get(), sizeof(int) * N, cudaHostRegisterMapped);
+        int* input_data = nullptr;
+        cudaError_t err_alloc = cudaHostAlloc((void**)&input_data, (size_t)N * sizeof(int), cudaHostAllocMapped);
+        if (err_alloc != cudaSuccess) {
+            std::cerr << "cudaHostAlloc for input_data failed: " << cudaGetErrorString(err_alloc) << std::endl;
+            if (sol_fs.is_open()) {
+                sol_fs.close();
+            }
+            return "";
+        }
         TIMER_END(halloc);
         
         // Memory map the input file
@@ -106,11 +113,19 @@ namespace solution {
         }
         
         // Memory map the file
-        void* mmap_addr = mmap(input_data.get(), sb.st_size, 
+        void* mmap_addr = mmap(input_data, sb.st_size, 
                                PROT_READ, MAP_PRIVATE, fd, 0);
         if (mmap_addr == MAP_FAILED) {
             std::cerr << "Error memory mapping input file" << std::endl;
-            close(fd);
+            if (fd != -1) {
+                close(fd);
+            }
+            if (input_data != nullptr) { // Free allocated input_data on mmap failure
+                cudaFreeHost(input_data);
+            }
+            if (sol_fs.is_open()) {
+                sol_fs.close();
+            }
             return "";
         }
         TIMER_END(mmap_input);
@@ -131,7 +146,7 @@ namespace solution {
         // Copy data to device
         TIMER_START(h2d_copy);
         // cudaMemcpy(d_input, input_data, sizeof(int) * N, cudaMemcpyHostToDevice);
-        cudaHostGetDevicePointer((void**)&d_input, input_data.get(), 0);
+        cudaHostGetDevicePointer((void**)&d_input, input_data, 0);
         cudaMemset(d_histogram, 0, sizeof(int) * B);
         TIMER_END(h2d_copy);
         
@@ -156,10 +171,18 @@ namespace solution {
         
         // Cleanup
         TIMER_START(cleanup);
-        cudaHostUnregister(d_input);
-        cudaFree(d_histogram);
-        munmap(input_data.get(), sb.st_size);
-        close(fd);
+        if (d_histogram != nullptr) { // Assuming d_histogram could be null from failed alloc
+             cudaFree(d_histogram);
+        }
+        if (mmap_addr != MAP_FAILED && mmap_addr != nullptr) {
+            munmap(mmap_addr, sb.st_size);
+        }
+        if (input_data != nullptr) { // Added to free memory from cudaHostAlloc
+            cudaFreeHost(input_data);
+        }
+        if (fd != -1) {
+            close(fd);
+        }
         TIMER_END(cleanup);
         
         // Write output
