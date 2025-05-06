@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#define HANDLE_ERROR(x) assert(x == cudaSuccess);
 // Timing macros
 #define ENABLE_TIMING 1  // Master switch: set to 0 to disable all timing prints
 
@@ -120,11 +121,11 @@ namespace solution {
         int *d_histogram;
         
         // Register the memory-mapped input data for CUDA use
-        cudaHostRegister((void*)input_data, sizeof(int) * N, cudaHostRegisterMapped);
+        HANDLE_ERROR(cudaHostRegister((void*)input_data, sizeof(int) * N, cudaHostRegisterMapped));
         
         // Get device pointer to the registered host memory
         const int* d_input;
-        cudaHostGetDevicePointer((void**)&d_input, (void*)input_data, 0);
+        HANDLE_ERROR(cudaHostGetDevicePointer((void**)&d_input, (void*)input_data, 0));
         
         // Allocate histogram on device (small enough to keep on device)
         cudaMalloc((void**)&d_histogram, sizeof(int) * B);
@@ -149,12 +150,13 @@ namespace solution {
         // Copy result back to host
         TIMER_START(d2h_copy);
         cudaMemcpy(histogram.get(), d_histogram, sizeof(int) * B, cudaMemcpyDeviceToHost);
+        cudaDeviceSynchronize();  // Ensure copy is done before timing
         TIMER_END(d2h_copy);
         
         // Cleanup
         TIMER_START(cleanup);
         cudaFree(d_histogram);
-        cudaHostUnregister((void*)input_data);
+        HANDLE_ERROR(cudaHostUnregister((void*)input_data));
         munmap((void*)input_data, sb.st_size);
         close(fd);
         TIMER_END(cleanup);
