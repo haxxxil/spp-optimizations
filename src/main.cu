@@ -67,26 +67,7 @@ namespace solution {
         
         TIMER_START(cuda_init);
         cudaFree(0);  // Initialize CUDA
-        cudaDeviceProp deviceProp;
-        cudaGetDeviceProperties(&deviceProp, 0);
-        if (!deviceProp.canMapHostMemory)
-            exit(1);
-        cudaSetDeviceFlags(cudaDeviceMapHost);
         TIMER_END(cuda_init);
-
-        TIMER_START(halloc);
-        // Allocate host memory for input
-        auto input_data = std::make_unique<int[]>(N);
-        cudaError_t err_register = cudaHostRegister(input_data.get(), (size_t)N * sizeof(int), cudaHostRegisterIoMemory | cudaHostRegisterMapped); // Added cudaHostRegisterMapped as IoMemory often used with it for device access
-        if (err_register != cudaSuccess) {
-            std::cerr << "cudaHostRegister for input_data failed: " << cudaGetErrorString(err_register) << std::endl;
-            if (sol_fs.is_open()) {
-                sol_fs.close();
-            }
-            // input_data unique_ptr will auto-cleanup memory if function returns
-            return "";
-        }
-        TIMER_END(halloc);
         
         // Memory map the input file
         TIMER_START(mmap_input);
@@ -114,17 +95,11 @@ namespace solution {
         }
         
         // Memory map the file
-        void* mmap_addr = mmap(input_data.get(), sb.st_size, 
-                               PROT_READ, MAP_PRIVATE, fd, 0);
-        if (mmap_addr == MAP_FAILED) {
+        const int* input_data = static_cast<const int*>(mmap(nullptr, sb.st_size, 
+                                                           PROT_READ, MAP_PRIVATE, fd, 0));
+        if (input_data == MAP_FAILED) {
             std::cerr << "Error memory mapping input file" << std::endl;
-            if (fd != -1) {
-                close(fd);
-            }
-            cudaHostUnregister(input_data.get()); // Unregister on mmap failure
-            if (sol_fs.is_open()) {
-                sol_fs.close();
-            }
+            close(fd);
             return "";
         }
         TIMER_END(mmap_input);
@@ -138,12 +113,13 @@ namespace solution {
         // Allocate device memory
         TIMER_START(device_alloc);
         int *d_input, *d_histogram;
+        cudaMalloc((void**)&d_input, sizeof(int) * N);
         cudaMalloc((void**)&d_histogram, sizeof(int) * B);
         TIMER_END(device_alloc);
         
         // Copy data to device
         TIMER_START(h2d_copy);
-        cudaHostGetDevicePointer((void**)&d_input, input_data.get(), 0); // Now uses input_data.get()
+        cudaMemcpy(d_input, input_data, sizeof(int) * N, cudaMemcpyHostToDevice);
         cudaMemset(d_histogram, 0, sizeof(int) * B);
         TIMER_END(h2d_copy);
         
@@ -168,19 +144,10 @@ namespace solution {
         
         // Cleanup
         TIMER_START(cleanup);
-        if (d_histogram != nullptr) { 
-             cudaFree(d_histogram);
-        }
-        if (mmap_addr != MAP_FAILED && mmap_addr != nullptr) {
-            munmap(mmap_addr, sb.st_size);
-        }
-        if (input_data.get() != nullptr) { // Check before unregistering
-             cudaHostUnregister(input_data.get());
-        }
-        // unique_ptr input_data will automatically deallocate its memory
-        if (fd != -1) {
-            close(fd);
-        }
+        cudaFree(d_input);
+        cudaFree(d_histogram);
+        munmap((void*)input_data, sb.st_size);
+        close(fd);
         TIMER_END(cleanup);
         
         // Write output
