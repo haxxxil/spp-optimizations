@@ -67,6 +67,11 @@ namespace solution {
         
         TIMER_START(cuda_init);
         cudaFree(0);  // Initialize CUDA
+        cudaDeviceProp deviceProp;
+        cudaGetDeviceProperties(&deviceProp, 0);
+        if (!deviceProp.canMapHostMemory)
+            exit(1);
+        cudaSetDeviceFlags(cudaDeviceMapHost);
         TIMER_END(cuda_init);
         
         // Memory map the input file
