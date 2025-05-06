@@ -110,18 +110,21 @@ namespace solution {
         for (int i = 0; i < B; i++) histogram[i] = 0;
         TIMER_END(host_init);
         
-        // Allocate device memory
+        // Allocate device memory for histogram only and register host memory for input
         TIMER_START(device_alloc);
-        int *d_input, *d_histogram;
-        cudaMalloc((void**)&d_input, sizeof(int) * N);
-        cudaMalloc((void**)&d_histogram, sizeof(int) * B);
-        TIMER_END(device_alloc);
+        int *d_histogram;
         
-        // Copy data to device
-        TIMER_START(h2d_copy);
-        cudaMemcpy(d_input, input_data, sizeof(int) * N, cudaMemcpyHostToDevice);
+        // Register the memory-mapped input data for CUDA use
+        cudaHostRegister((void*)input_data, sizeof(int) * N, cudaHostRegisterMapped);
+        
+        // Get device pointer to the registered host memory
+        const int* d_input;
+        cudaHostGetDevicePointer((void**)&d_input, (void*)input_data, 0);
+        
+        // Allocate histogram on device (small enough to keep on device)
+        cudaMalloc((void**)&d_histogram, sizeof(int) * B);
         cudaMemset(d_histogram, 0, sizeof(int) * B);
-        TIMER_END(h2d_copy);
+        TIMER_END(device_alloc);
         
         // Launch kernel
         int threadsPerBlock = 256;
@@ -144,8 +147,8 @@ namespace solution {
         
         // Cleanup
         TIMER_START(cleanup);
-        cudaFree(d_input);
         cudaFree(d_histogram);
+        cudaHostUnregister((void*)input_data);
         munmap((void*)input_data, sb.st_size);
         close(fd);
         TIMER_END(cleanup);
