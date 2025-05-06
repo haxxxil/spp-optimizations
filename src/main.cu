@@ -112,56 +112,30 @@ namespace solution {
         
         // Allocate device memory
         TIMER_START(device_alloc);
-        int *d_histogram;
+        int *d_input, *d_histogram;
+        cudaMalloc((void**)&d_input, sizeof(int) * N);
         cudaMalloc((void**)&d_histogram, sizeof(int) * B);
-        cudaMemset(d_histogram, 0, sizeof(int) * B);
-        
-        // Enhanced double buffering setup
-        const int numBuffers = 2;  // Using 2 buffers for double buffering
-        const int numChunks = 8;   // Process data in 8 chunks for better overlap
-        cudaStream_t stream[numBuffers];
-        int *d_input[numBuffers];
-        
-        for (int i = 0; i < numBuffers; i++) {
-            cudaStreamCreate(&stream[i]);
-            cudaMalloc((void**)&d_input[i], sizeof(int) * N / numChunks);  // Each buffer holds a fraction of the data
-        }
         TIMER_END(device_alloc);
         
-        // Double buffering implementation with multiple chunks
-        TIMER_START(double_buffer);
+        // Copy data to device
+        TIMER_START(h2d_copy);
+        cudaMemcpy(d_input, input_data, sizeof(int) * N, cudaMemcpyHostToDevice);
+        cudaMemset(d_histogram, 0, sizeof(int) * B);
+        TIMER_END(h2d_copy);
         
+        // Launch kernel
         int threadsPerBlock = 256;
-        int dataChunkSize = N / numChunks;
-        int blocksPerGrid = (dataChunkSize + threadsPerBlock - 1) / threadsPerBlock;
+        int blocksPerGrid = (N + threadsPerBlock - 1) / threadsPerBlock;
+        // Limit blocks if needed for hardware constraints
         if (blocksPerGrid > 1024) blocksPerGrid = 1024;
+        
+        // Allocate shared memory for each block's partial histogram
         size_t sharedMemSize = B * sizeof(int);
         
-        // Start by copying the first chunk to the first buffer
-        cudaMemcpyAsync(d_input[0], input_data, sizeof(int) * dataChunkSize, 
-                       cudaMemcpyHostToDevice, stream[0]);
-        
-        for (int i = 0; i < numChunks; i++) {
-            int currentBuffer = i % numBuffers;
-            int nextBuffer = (i + 1) % numBuffers;
-            
-            // For all chunks except the last one, start copying the next chunk
-            if (i + 1 < numChunks) {
-                const int* nextChunkPtr = input_data + (i + 1) * dataChunkSize;
-                cudaMemcpyAsync(d_input[nextBuffer], nextChunkPtr, 
-                               sizeof(int) * dataChunkSize, 
-                               cudaMemcpyHostToDevice, stream[nextBuffer]);
-            }
-            
-            // Process current chunk
-            cudaStreamSynchronize(stream[currentBuffer]); // Ensure current chunk copy is complete
-            computeHistogramKernel<<<blocksPerGrid, threadsPerBlock, sharedMemSize, stream[currentBuffer]>>>
-                (d_input[currentBuffer], d_histogram, dataChunkSize, B);
-        }
-        
-        // Wait for all operations to complete
-        cudaDeviceSynchronize();
-        TIMER_END(double_buffer);
+        TIMER_START(kernel);
+        computeHistogramKernel<<<blocksPerGrid, threadsPerBlock, sharedMemSize>>>(d_input, d_histogram, N, B);
+        cudaDeviceSynchronize();  // Make sure kernel execution is done before timing
+        TIMER_END(kernel);
         
         // Copy result back to host
         TIMER_START(d2h_copy);
@@ -170,10 +144,7 @@ namespace solution {
         
         // Cleanup
         TIMER_START(cleanup);
-        for (int i = 0; i < numBuffers; i++) {
-            cudaFree(d_input[i]);
-            cudaStreamDestroy(stream[i]);
-        }
+        cudaFree(d_input);
         cudaFree(d_histogram);
         munmap((void*)input_data, sb.st_size);
         close(fd);
