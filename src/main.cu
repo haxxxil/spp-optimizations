@@ -94,9 +94,9 @@ namespace solution {
             return "";
         }
         
-        // Memory map the file
-        const int* input_data = static_cast<const int*>(mmap(nullptr, sb.st_size, 
-                                                           PROT_READ, MAP_PRIVATE, fd, 0));
+        // Memory map the file - use a non-const pointer since we'll register it with CUDA
+        int* input_data = static_cast<int*>(mmap(nullptr, sb.st_size, 
+                                                PROT_READ, MAP_PRIVATE, fd, 0));
         if (input_data == MAP_FAILED) {
             std::cerr << "Error memory mapping input file" << std::endl;
             close(fd);
@@ -110,18 +110,19 @@ namespace solution {
         for (int i = 0; i < B; i++) histogram[i] = 0;
         TIMER_END(host_init);
         
-        // Allocate device memory
-        TIMER_START(device_alloc);
-        int *d_input, *d_histogram;
-        cudaMalloc((void**)&d_input, sizeof(int) * N);
-        cudaMalloc((void**)&d_histogram, sizeof(int) * B);
-        TIMER_END(device_alloc);
+        // Register host memory for GPU access (zero-copy)
+        TIMER_START(memory_register);
+        // Register input data for device access
+        cudaHostRegister(input_data, N * sizeof(int), cudaHostRegisterMapped);
         
-        // Copy data to device
-        TIMER_START(h2d_copy);
-        cudaMemcpy(d_input, input_data, sizeof(int) * N, cudaMemcpyHostToDevice);
-        cudaMemset(d_histogram, 0, sizeof(int) * B);
-        TIMER_END(h2d_copy);
+        // Register histogram for device access
+        cudaHostRegister(histogram.get(), B * sizeof(int), cudaHostRegisterMapped);
+        
+        // Get device pointers to registered host memory
+        int *d_input, *d_histogram;
+        cudaHostGetDevicePointer(&d_input, input_data, 0);
+        cudaHostGetDevicePointer(&d_histogram, histogram.get(), 0);
+        TIMER_END(memory_register);
         
         // Launch kernel
         int threadsPerBlock = 256;
@@ -137,16 +138,13 @@ namespace solution {
         cudaDeviceSynchronize();  // Make sure kernel execution is done before timing
         TIMER_END(kernel);
         
-        // Copy result back to host
-        TIMER_START(d2h_copy);
-        cudaMemcpy(histogram.get(), d_histogram, sizeof(int) * B, cudaMemcpyDeviceToHost);
-        TIMER_END(d2h_copy);
+        // No need to copy results back since we're using zero-copy memory
         
         // Cleanup
         TIMER_START(cleanup);
-        cudaFree(d_input);
-        cudaFree(d_histogram);
-        munmap((void*)input_data, sb.st_size);
+        cudaHostUnregister(input_data);
+        cudaHostUnregister(histogram.get());
+        munmap(input_data, sb.st_size);
         close(fd);
         TIMER_END(cleanup);
         
