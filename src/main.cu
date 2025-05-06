@@ -61,6 +61,10 @@ namespace solution {
         std::string sol_path = std::filesystem::temp_directory_path() / "student_histogram.dat";
         std::ofstream sol_fs(sol_path, std::ios::binary);
         std::ifstream input_fs(input_path, std::ios::binary);
+
+        TIMER_START(cuda_init);
+        cudaFree(0);  // Initialize CUDA
+        TIMER_END(cuda_init);
         
         // Read input data on host
         TIMER_START(host_read);
