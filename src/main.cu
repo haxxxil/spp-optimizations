@@ -136,6 +136,7 @@ namespace solution {
         size_t sharedMemSize = B * sizeof(int);
         
         TIMER_START(kernel);
+        cudaDeviceSynchronize();  // Ensure previous kernel execution is done
         computeHistogramKernel<<<blocksPerGrid, threadsPerBlock, sharedMemSize>>>(d_input, d_histogram, N, B);
         cudaDeviceSynchronize();  // Make sure kernel execution is done before timing
         TIMER_END(kernel);
